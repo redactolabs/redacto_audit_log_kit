@@ -1,14 +1,24 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
   "bootstrap-sha": "eca77054606c3af3c54bd0ffb057794fc2d0b09c",
-  "include-component-in-tag": false,
+  "separate-pull-requests": true,
+  "tag-separator": "/",
   "packages": {
     ".": {
       "release-type": "python",
       "package-name": "redacto-audit-log-kit",
+      "include-component-in-tag": false,
+      "exclude-paths": ["auditkit", "docs", ".golangci.yml"],
       "extra-files": [
         "README.md"
       ]
+    },
+    "auditkit": {
+      "release-type": "go",
+      "component": "auditkit",
+      "include-component-in-tag": true,
+      "bump-minor-pre-major": true,
+      "initial-version": "0.1.0"
     }
   }
 }

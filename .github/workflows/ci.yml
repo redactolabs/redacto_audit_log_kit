@@ -1,0 +1,116 @@
+name: CI
+on:
+  pull_request:
+    paths:
+      - "auditkit/**"
+      - "redacto_audit_log_kit/**"
+      - "pyproject.toml"
+      - ".golangci.yml"
+      - ".github/workflows/ci.yml"
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+      python: ${{ steps.filter.outputs.python }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+        id: filter
+        with:
+          filters: |
+            go:
+              - 'auditkit/**'
+              - '.golangci.yml'
+              - '.github/workflows/ci.yml'
+            python:
+              - 'redacto_audit_log_kit/**'
+              - 'auditkit/testdata/**'
+              - 'pyproject.toml'
+              - '.github/workflows/ci.yml'
+
+  go-lint:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26"
+      - uses: golangci/golangci-lint-action@9fae48acfc02a90574d7c304a1758ef9895495fa # v7.0.1
+        with:
+          version: v2.11.4
+          working-directory: auditkit
+          args: --config ../.golangci.yml
+      - name: Check deps
+        working-directory: auditkit
+        run: go mod tidy && git diff --exit-code go.mod && test ! -e go.sum
+
+  go-test:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26"
+      - name: Test (unit and golden)
+        working-directory: auditkit
+        run: go test -race -short -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+      - name: Coverage at least 80%
+        working-directory: auditkit
+        run: |
+          total=$(go tool cover -func=coverage.out | awk '/^total:/ {sub("%", "", $3); print $3}')
+          echo "coverage ${total}%"
+          awk -v t="$total" 'BEGIN { exit (t < 80) }'
+
+  go-integration:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    services:
+      loki:
+        image: grafana/loki:3.5.5
+        ports:
+          - 3100:3100
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26"
+      - name: Test against Loki
+        working-directory: auditkit
+        run: go test -race -count=1 -run Integration ./...
+        env:
+          AUDITKIT_TEST_LOKI_URL: http://localhost:3100
+
+  python-test:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install . pytest
+      - name: Test (unit and golden)
+        run: python -m pytest -q -p no:cacheprovider redacto_audit_log_kit/tests

@@ -1,0 +1,65 @@
+version: "2"
+
+run:
+  timeout: 5m
+  go: "1.26"
+
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - ineffassign
+    - gosec
+    - revive
+    - misspell
+    - nilerr
+    - noctx
+    - exhaustive
+    - paralleltest
+    - tparallel
+  settings:
+    errcheck:
+      exclude-functions:
+        - (github.com/jackc/pgx/v5.Tx).Rollback
+    exhaustive:
+      default-signifies-exhaustive: true
+    revive:
+      rules:
+        - name: blank-imports
+          severity: error
+        - name: context-as-argument
+          severity: error
+        - name: error-return
+          severity: error
+        - name: error-naming
+          severity: error
+        - name: var-naming
+          severity: error
+  exclusions:
+    generated: lax
+    rules:
+      - path: _test\.go
+        linters:
+          - errcheck
+          - gosec
+          - noctx
+      # t.Setenv cannot run alongside t.Parallel.
+      - path: auditkit/factory/factory_test\.go
+        text: TestFromEnvReadsTheProcessEnv
+        linters:
+          - paralleltest
+
+formatters:
+  enable:
+    - goimports
+    - gofmt
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/redactolabs/redacto_audit_log_kit
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
