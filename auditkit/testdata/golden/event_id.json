@@ -1,0 +1,23 @@
+[
+  {
+    "key": "consent:granted:123",
+    "name": "ascii",
+    "want": {
+      "event_id": "d5a03cca-4653-578f-83f1-1d3e25fd3681"
+    }
+  },
+  {
+    "key": "",
+    "name": "empty",
+    "want": {
+      "event_id": "c9265c1b-0390-58a1-ba89-fad28d6029ca"
+    }
+  },
+  {
+    "key": "गोपनीयता:✅",
+    "name": "unicode",
+    "want": {
+      "event_id": "5a54224a-278f-5898-b730-6c83a1f80c1b"
+    }
+  }
+]
