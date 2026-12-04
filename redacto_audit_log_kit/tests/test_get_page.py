@@ -7,6 +7,8 @@ from redacto_audit_log_kit.client import AuditClient
 from redacto_audit_log_kit.exceptions import AuditKitInvalidDataError
 from redacto_audit_log_kit.schema import SearchQuery
 
+TS = 1_795_219_200_000_000_000
+
 ENV = {
     "AUDIT_LOG_SIGNING_KEY": "test-secret-key",
     "LOKI_BASE_URL": "http://loki:3100",
@@ -20,6 +22,22 @@ def store_response(*streams):
 
 def stream(metadata, *timestamps):
     return {"stream": metadata, "values": [[str(ts), f"line {ts}"] for ts in timestamps]}
+
+
+def answers_like_loki(events: list):
+    """
+    Answers get_events as Loki does: the newest `limit` events before `end`, taking
+    events that share a timestamp at the cut in its own order, not get_page's.
+    """
+
+    def get_events(search_query: SearchQuery) -> dict:
+        hits = sorted(
+            (e for e in events if search_query.end is None or e[0] < search_query.end),
+            key=lambda e: (-e[0], e[1]),
+        )
+        return store_response(*[stream({"event_signature": sig}, ts) for ts, sig in hits[: search_query.limit]])
+
+    return get_events
 
 
 class GetPageTestCase(unittest.TestCase):
@@ -64,6 +82,29 @@ class TestGetPage(GetPageTestCase):
     def test_a_token_it_did_not_issue_is_rejected(self):
         with self.assertRaises(AuditKitInvalidDataError):
             self.page(GrafanaLokiAdapter(), store_response(), page_token="next")
+
+    def test_failure_a_forward_direction_is_rejected(self):
+        with self.assertRaises(AuditKitInvalidDataError):
+            self.page(GrafanaLokiAdapter(), store_response(), direction="forward")
+
+    def test_success_events_sharing_a_timestamp_across_pages_each_come_back_once(self):
+        events = [(TS + 10, "x"), (TS, "a"), (TS, "b"), (TS, "c"), (TS, "d"), (TS - 10, "e")]
+        for limit in (1, 2, 3, 5):
+            with self.subTest(limit=limit):
+                adapter = AuditServerAdapter()
+                returned, token = [], None
+                with mock.patch.object(adapter, "get_events", side_effect=answers_like_loki(events=events)):
+                    while True:
+                        page = adapter.get_page(
+                            SearchQuery(organization_uuid="org-1", limit=limit, page_token=token)
+                        )
+                        returned += [(e.timestamp, e.metadata["event_signature"]) for e in page.events]
+                        token = page.next_page_token
+                        if token is None:
+                            break
+
+                self.assertEqual(sorted(returned), sorted(events))
+                self.assertEqual([ts for ts, _ in returned], sorted((ts for ts, _ in returned), reverse=True))
 
     def test_splits_attributes_from_metadata(self):
         body = store_response(stream({"action": "a", "attr_reason": "manual"}, 10))

@@ -1,0 +1,200 @@
+[
+  {
+    "name": "loki_400",
+    "status": 400,
+    "store": "loki",
+    "want": {
+      "hint": "",
+      "permanent": true
+    }
+  },
+  {
+    "name": "loki_401",
+    "status": 401,
+    "store": "loki",
+    "want": {
+      "hint": "",
+      "permanent": true
+    }
+  },
+  {
+    "name": "loki_403",
+    "status": 403,
+    "store": "loki",
+    "want": {
+      "hint": "",
+      "permanent": true
+    }
+  },
+  {
+    "name": "loki_404",
+    "status": 404,
+    "store": "loki",
+    "want": {
+      "hint": "",
+      "permanent": true
+    }
+  },
+  {
+    "name": "loki_413",
+    "status": 413,
+    "store": "loki",
+    "want": {
+      "hint": "",
+      "permanent": true
+    }
+  },
+  {
+    "name": "loki_415",
+    "status": 415,
+    "store": "loki",
+    "want": {
+      "hint": "",
+      "permanent": true
+    }
+  },
+  {
+    "name": "loki_422",
+    "status": 422,
+    "store": "loki",
+    "want": {
+      "hint": "",
+      "permanent": true
+    }
+  },
+  {
+    "name": "loki_429",
+    "status": 429,
+    "store": "loki",
+    "want": {
+      "hint": "",
+      "permanent": false
+    }
+  },
+  {
+    "name": "loki_500",
+    "status": 500,
+    "store": "loki",
+    "want": {
+      "hint": "",
+      "permanent": false
+    }
+  },
+  {
+    "name": "loki_502",
+    "status": 502,
+    "store": "loki",
+    "want": {
+      "hint": "",
+      "permanent": false
+    }
+  },
+  {
+    "name": "loki_503",
+    "status": 503,
+    "store": "loki",
+    "want": {
+      "hint": "",
+      "permanent": false
+    }
+  },
+  {
+    "name": "audit_server_400",
+    "status": 400,
+    "store": "audit_server",
+    "want": {
+      "hint": "",
+      "permanent": true
+    }
+  },
+  {
+    "name": "audit_server_401",
+    "status": 401,
+    "store": "audit_server",
+    "want": {
+      "hint": "the credentials in AUDIT_SERVER_BASE_URL were rejected",
+      "permanent": false
+    }
+  },
+  {
+    "name": "audit_server_403",
+    "status": 403,
+    "store": "audit_server",
+    "want": {
+      "hint": "this client may not use this service_name; add it to its AUDIT_CLIENTS entry",
+      "permanent": false
+    }
+  },
+  {
+    "name": "audit_server_404",
+    "status": 404,
+    "store": "audit_server",
+    "want": {
+      "hint": "",
+      "permanent": true
+    }
+  },
+  {
+    "name": "audit_server_413",
+    "status": 413,
+    "store": "audit_server",
+    "want": {
+      "hint": "",
+      "permanent": true
+    }
+  },
+  {
+    "name": "audit_server_415",
+    "status": 415,
+    "store": "audit_server",
+    "want": {
+      "hint": "",
+      "permanent": true
+    }
+  },
+  {
+    "name": "audit_server_422",
+    "status": 422,
+    "store": "audit_server",
+    "want": {
+      "hint": "",
+      "permanent": true
+    }
+  },
+  {
+    "name": "audit_server_429",
+    "status": 429,
+    "store": "audit_server",
+    "want": {
+      "hint": "",
+      "permanent": false
+    }
+  },
+  {
+    "name": "audit_server_500",
+    "status": 500,
+    "store": "audit_server",
+    "want": {
+      "hint": "",
+      "permanent": false
+    }
+  },
+  {
+    "name": "audit_server_502",
+    "status": 502,
+    "store": "audit_server",
+    "want": {
+      "hint": "",
+      "permanent": false
+    }
+  },
+  {
+    "name": "audit_server_503",
+    "status": 503,
+    "store": "audit_server",
+    "want": {
+      "hint": "",
+      "permanent": false
+    }
+  }
+]

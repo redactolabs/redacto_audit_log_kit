@@ -1,3 +1,4 @@
+import logging
 import os
 
 from redacto_audit_log_kit.adapter import AuditServerAdapter, GrafanaLokiAdapter
@@ -7,8 +8,11 @@ from redacto_audit_log_kit.constants import (
     AUDIT_LOG_BACKEND_ENV,
     AUDIT_LOG_BACKEND_LOKI,
     AUDIT_LOG_READ_FROM_ENV,
+    AUDIT_SERVER_BASE_URL_ENV,
 )
 from redacto_audit_log_kit.exceptions import AuditKitConfigurationError
+
+logger = logging.getLogger(__name__)
 
 BACKENDS = {
     AUDIT_LOG_BACKEND_LOKI: (GrafanaLokiAdapter,),
@@ -27,6 +31,12 @@ def adapters_from_env() -> list:
     if backend not in BACKENDS:
         raise AuditKitConfigurationError(
             f"{AUDIT_LOG_BACKEND_ENV}={backend!r} is not one of {', '.join(BACKENDS)}."
+        )
+    if os.getenv(AUDIT_SERVER_BASE_URL_ENV) and AuditServerAdapter not in BACKENDS[backend]:
+        # Warn rather than fail: rolling back to loki must not need a second env change.
+        logger.warning(
+            f"audit_server_base_url_ignored {AUDIT_LOG_BACKEND_ENV}={backend} "
+            f"writes no audit-server; set it to {AUDIT_LOG_BACKEND_DUAL} to write there"
         )
     return [adapter() for adapter in BACKENDS[backend]]
 
