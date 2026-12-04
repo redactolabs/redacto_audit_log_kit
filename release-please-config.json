@@ -8,7 +8,7 @@
       "release-type": "python",
       "package-name": "redacto-audit-log-kit",
       "include-component-in-tag": false,
-      "exclude-paths": ["auditkit", "docs", ".golangci.yml"],
+      "exclude-paths": ["auditkit", "docs", ".golangci.yml", "Makefile", ".github", ".gitignore"],
       "extra-files": [
         "README.md"
       ]
