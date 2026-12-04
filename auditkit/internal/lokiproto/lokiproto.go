@@ -7,12 +7,15 @@ package lokiproto
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -24,12 +27,14 @@ import (
 )
 
 const (
-	pushPath  = "/loki/api/v1/push"
-	queryPath = "/loki/api/v1/query_range"
-	bodyLimit = 512
+	pushPath          = "/loki/api/v1/push"
+	queryPath         = "/loki/api/v1/query_range"
+	bodyLimit         = 512
+	tieIDLength       = 16
+	directionBackward = "backward"
 )
 
-var permanentStatuses = map[int]bool{400: true, 401: true, 403: true, 413: true, 415: true}
+var tieIDPattern = regexp.MustCompile(fmt.Sprintf(`^[0-9a-f]{%d}$`, tieIDLength))
 
 type Config struct {
 	// Name is the store's name in AUDIT_LOG_BACKEND and AUDIT_LOG_READ_FROM.
@@ -45,6 +50,9 @@ type Config struct {
 	MetadataEscaped func(timestampNS int64) bool
 	// Hints are appended to a rejection with that status, to say what to fix.
 	Hints map[int]string
+	// RetryableClientErrors are 4xx statuses retried anyway, because the fix is on
+	// the store's side, not in the event; every other 4xx but 429 is permanent.
+	RetryableClientErrors []int
 }
 
 type Client struct {
@@ -52,7 +60,6 @@ type Client struct {
 	baseURL string
 }
 
-// New checks the base URL and drops trailing slashes from it.
 func New(cfg Config) (*Client, error) {
 	if cfg.BaseURL == "" {
 		return nil, fmt.Errorf("%w: %s is not set", auditkit.ErrConfiguration, cfg.BaseURLEnv)
@@ -73,7 +80,6 @@ func (c *Client) Name() string { return c.cfg.Name }
 // BaseURL is the base URL in use, credentials included.
 func (c *Client) BaseURL() string { return c.baseURL }
 
-// URL returns the URL for path under the base URL.
 func (c *Client) URL(path string) string { return c.baseURL + path }
 
 func (c *Client) Report(ctx context.Context, event auditkit.DefinedEvent) (auditkit.Result, error) {
@@ -109,6 +115,39 @@ func (c *Client) Events(ctx context.Context, q auditkit.Query) (json.RawMessage,
 	return c.events(ctx, q, limitOf(q))
 }
 
+// Page returns up to q.Limit events, newest first, as the Python kit's get_page:
+// it asks for one more than it returns to know whether another page follows.
+func (c *Client) Page(ctx context.Context, q auditkit.Query) (auditkit.Page, error) {
+	if err := q.Validate(); err != nil {
+		return auditkit.Page{}, err
+	}
+	if q.Direction != "" && q.Direction != directionBackward {
+		return auditkit.Page{}, fmt.Errorf("%w: Page reads newest first; leave Direction unset", auditkit.ErrInvalidData)
+	}
+	limit := limitOf(q)
+	var cursor pageCursor
+	if q.PageToken != "" {
+		var err error
+		if cursor, err = parsePageToken(q.PageToken); err != nil {
+			return auditkit.Page{}, err
+		}
+		if cursor.end() <= 0 {
+			// Nothing is older than the epoch; an End of 0 would mean "unset".
+			return auditkit.Page{Events: []auditkit.Record{}}, nil
+		}
+		q.End = cursor.end()
+	}
+	raw, err := c.events(ctx, q, limit+1+len(cursor.seen))
+	if err != nil {
+		return auditkit.Page{}, err
+	}
+	var response queryResponse
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return auditkit.Page{}, fmt.Errorf("%w: decode %s response: %w", auditkit.ErrEventProcessing, c.cfg.Name, err)
+	}
+	return c.page(response, limit, cursor)
+}
+
 func (c *Client) events(ctx context.Context, q auditkit.Query, limit int) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, auditkit.QueryTimeout)
 	defer cancel()
@@ -128,51 +167,12 @@ func (c *Client) events(ctx context.Context, q auditkit.Query, limit int) (json.
 	return body, nil
 }
 
-type queryResponse struct {
-	Data struct {
-		Result []struct {
-			Stream map[string]string   `json:"stream"`
-			Values [][]json.RawMessage `json:"values"`
-		} `json:"result"`
-	} `json:"data"`
-}
-
-// Page returns up to q.Limit events, newest first, as the Python kit's get_page:
-// it asks for one more than it returns to know whether another page follows.
-func (c *Client) Page(ctx context.Context, q auditkit.Query) (auditkit.Page, error) {
-	if err := q.Validate(); err != nil {
-		return auditkit.Page{}, err
-	}
-	limit := limitOf(q)
-	if q.PageToken != "" {
-		end, err := strconv.ParseInt(q.PageToken, 10, 64)
-		if err != nil {
-			return auditkit.Page{}, fmt.Errorf("%w: page_token was not issued by get_page", auditkit.ErrInvalidData)
-		}
-		if end <= 0 {
-			// Nothing is older than the epoch; an End of 0 would mean "unset".
-			return auditkit.Page{Events: []auditkit.Record{}}, nil
-		}
-		q.End = end
-	}
-	raw, err := c.events(ctx, q, limit+1)
-	if err != nil {
-		return auditkit.Page{}, err
-	}
-	var response queryResponse
-	if err := json.Unmarshal(raw, &response); err != nil {
-		return auditkit.Page{}, fmt.Errorf("%w: decode %s response: %w", auditkit.ErrEventProcessing, c.cfg.Name, err)
-	}
-	return c.page(response, limit)
-}
-
-func (c *Client) page(response queryResponse, limit int) (auditkit.Page, error) {
-	labels := slices.Concat(auditkit.LabelFields, auditkit.OptionalLabelFields)
+func (c *Client) page(response queryResponse, limit int, cursor pageCursor) (auditkit.Page, error) {
 	records := []auditkit.Record{}
 	for _, stream := range response.Data.Result {
 		unescaped := make(map[string]string, len(stream.Stream))
 		for k, v := range stream.Stream {
-			if slices.Contains(labels, k) {
+			if logql.IsLabel(k) {
 				unescaped[k] = v
 			} else {
 				unescaped[k] = unescape(v)
@@ -183,7 +183,9 @@ func (c *Client) page(response queryResponse, limit int) (auditkit.Page, error) 
 			if err != nil {
 				return auditkit.Page{}, err
 			}
-			records = append(records, record)
+			if !cursor.returned(record) {
+				records = append(records, record)
+			}
 		}
 	}
 	sort.SliceStable(records, func(i, j int) bool {
@@ -196,7 +198,7 @@ func (c *Client) page(response queryResponse, limit int) (auditkit.Page, error) 
 	page := auditkit.Page{Events: records}
 	if len(records) > limit {
 		page.Events = records[:limit]
-		page.NextPageToken = auditkit.String(strconv.FormatInt(records[limit-1].Timestamp, 10))
+		page.NextPageToken = auditkit.String(cursor.next(records, limit))
 	}
 	return page, nil
 }
@@ -225,33 +227,6 @@ func (c *Client) record(value []json.RawMessage, raw, unescaped map[string]strin
 	return record, nil
 }
 
-func tieKey(r auditkit.Record) string {
-	if signature, ok := r.Metadata[signing.SignatureKey]; ok {
-		return signature
-	}
-	return r.Message
-}
-
-// unescape undoes Loki's JSON escaping of a metadata value; a value that does not
-// decode is kept as it is.
-func unescape(value string) string {
-	if !strings.Contains(value, `\`) {
-		return value
-	}
-	var decoded string
-	if err := json.Unmarshal([]byte(`"`+value+`"`), &decoded); err != nil {
-		return value
-	}
-	return decoded
-}
-
-func limitOf(q auditkit.Query) int {
-	if q.Limit == 0 {
-		return auditkit.DefaultLimit
-	}
-	return q.Limit
-}
-
 func (c *Client) do(req *http.Request, ok ...int) (int, []byte, error) {
 	resp, err := c.cfg.HTTPClient.Do(req) //nolint:gosec // the URL is the store the operator configured, never request input.
 	if err != nil {
@@ -273,11 +248,20 @@ func (c *Client) do(req *http.Request, ok ...int) (int, []byte, error) {
 	return 0, nil, &auditkit.StoreError{
 		Store:      c.cfg.Name,
 		StatusCode: resp.StatusCode,
-		Permanent:  permanentStatuses[resp.StatusCode],
+		Permanent:  c.permanent(resp.StatusCode),
 		Body:       strings.TrimSpace(string(snippet)),
 		Hint:       c.cfg.Hints[resp.StatusCode],
 		Err:        auditkit.ErrExternalService,
 	}
+}
+
+// permanent reports whether retrying a rejection cannot help: a 5xx or 429 is the
+// store's trouble, any other status the event's or the deploy's.
+func (c *Client) permanent(status int) bool {
+	if status >= http.StatusInternalServerError || status == http.StatusTooManyRequests {
+		return false
+	}
+	return !slices.Contains(c.cfg.RetryableClientErrors, status)
 }
 
 // connectionError keeps a transport error's message without the URL, which carries
@@ -289,4 +273,104 @@ func (c *Client) connectionError(err error) *auditkit.StoreError {
 		cause, body = urlErr.Err, urlErr.Op+": "+urlErr.Err.Error()
 	}
 	return &auditkit.StoreError{Store: c.cfg.Name, Body: body, Err: auditkit.ErrConnection, Cause: cause}
+}
+
+type queryResponse struct {
+	Data struct {
+		Result []struct {
+			Stream map[string]string   `json:"stream"`
+			Values [][]json.RawMessage `json:"values"`
+		} `json:"result"`
+	} `json:"data"`
+}
+
+// pageCursor is a decoded page token: the timestamp the next page ends before or,
+// when a page stopped inside a run of events sharing one timestamp, that timestamp
+// and the tie IDs of the events at it already returned, so the next page asks for
+// the timestamp again and skips only those.
+type pageCursor struct {
+	timestamp int64
+	seen      []string
+}
+
+func (p pageCursor) end() int64 {
+	if len(p.seen) == 0 {
+		return p.timestamp
+	}
+	return p.timestamp + 1
+}
+
+func (p pageCursor) returned(r auditkit.Record) bool {
+	return len(p.seen) > 0 && r.Timestamp == p.timestamp && slices.Contains(p.seen, tieID(r))
+}
+
+func (p pageCursor) next(records []auditkit.Record, limit int) string {
+	last := records[limit-1].Timestamp
+	token := strconv.FormatInt(last, 10)
+	if records[limit].Timestamp != last {
+		return token
+	}
+	var seen []string
+	if len(p.seen) > 0 && p.timestamp == last {
+		seen = slices.Clone(p.seen)
+	}
+	for _, r := range records[:limit] {
+		if r.Timestamp == last {
+			seen = append(seen, tieID(r))
+		}
+	}
+	slices.Sort(seen)
+	return token + ":" + strings.Join(slices.Compact(seen), ",")
+}
+
+func parsePageToken(token string) (pageCursor, error) {
+	invalid := fmt.Errorf("%w: page_token was not issued by get_page", auditkit.ErrInvalidData)
+	timestamp, ids, tied := strings.Cut(token, ":")
+	ts, err := strconv.ParseInt(timestamp, 10, 64)
+	if err != nil {
+		return pageCursor{}, invalid
+	}
+	cursor := pageCursor{timestamp: ts}
+	if !tied {
+		return cursor, nil
+	}
+	cursor.seen = strings.Split(ids, ",")
+	for _, id := range cursor.seen {
+		if !tieIDPattern.MatchString(id) {
+			return pageCursor{}, invalid
+		}
+	}
+	return cursor, nil
+}
+
+func tieKey(r auditkit.Record) string {
+	if signature, ok := r.Metadata[signing.SignatureKey]; ok {
+		return signature
+	}
+	return r.Message
+}
+
+func tieID(r auditkit.Record) string {
+	sum := sha256.Sum256([]byte(tieKey(r)))
+	return hex.EncodeToString(sum[:])[:tieIDLength]
+}
+
+// unescape undoes Loki's JSON escaping of a metadata value; a value that does not
+// decode is kept as it is.
+func unescape(value string) string {
+	if !strings.Contains(value, `\`) {
+		return value
+	}
+	var decoded string
+	if err := json.Unmarshal([]byte(`"`+value+`"`), &decoded); err != nil {
+		return value
+	}
+	return decoded
+}
+
+func limitOf(q auditkit.Query) int {
+	if q.Limit == 0 {
+		return auditkit.DefaultLimit
+	}
+	return q.Limit
 }

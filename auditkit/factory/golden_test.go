@@ -10,7 +10,7 @@ import (
 	"github.com/redactolabs/redacto_audit_log_kit/auditkit/internal/golden"
 )
 
-func TestGoldenEnv(t *testing.T) {
+func TestNew_EnvMatchesPythonGolden(t *testing.T) {
 	t.Parallel()
 	for _, c := range golden.Load(t, "env") {
 		t.Run(c.Name(), func(t *testing.T) {

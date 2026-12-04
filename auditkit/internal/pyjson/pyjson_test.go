@@ -10,7 +10,7 @@ import (
 
 // Expected values are CPython 3.12's output for the same input.
 
-func TestDatetimeMatchesPythonStr(t *testing.T) {
+func TestDatetime_MatchesPythonStr(t *testing.T) {
 	t.Parallel()
 	for want, at := range map[string]time.Time{
 		"2026-10-12 10:00:00+00:00":        time.Date(2026, 10, 12, 10, 0, 0, 0, time.UTC),
@@ -23,7 +23,7 @@ func TestDatetimeMatchesPythonStr(t *testing.T) {
 	}
 }
 
-func TestFloatMatchesPythonStr(t *testing.T) {
+func TestFloat_MatchesPythonStr(t *testing.T) {
 	t.Parallel()
 	for want, f := range map[string]float64{
 		"nan": math.NaN(), "inf": math.Inf(1), "-inf": math.Inf(-1),
@@ -35,7 +35,7 @@ func TestFloatMatchesPythonStr(t *testing.T) {
 	}
 }
 
-func TestAppendValueMatchesPythonJSONDumps(t *testing.T) {
+func TestAppendValue_MatchesPythonJSONDumps(t *testing.T) {
 	t.Parallel()
 	for want, v := range map[string]any{
 		`[NaN,Infinity,-Infinity]`:           []float64{math.NaN(), math.Inf(1), math.Inf(-1)},

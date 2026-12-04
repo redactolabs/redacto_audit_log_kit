@@ -5,27 +5,26 @@ package logql
 
 import (
 	"net/url"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/redactolabs/redacto_audit_log_kit/auditkit"
 	"github.com/redactolabs/redacto_audit_log_kit/auditkit/internal/pyjson"
+	"github.com/redactolabs/redacto_audit_log_kit/auditkit/internal/unixtime"
 )
 
 // Query returns the LogQL for q: label matchers in the stream selector, every
 // other filter as a pipeline label filter.
 func Query(q auditkit.Query) string {
 	fields := q.Fields()
-	labels := slices.Concat(auditkit.LabelFields, auditkit.OptionalLabelFields)
 	var matchers, filters []string
 	for _, name := range sortedKeys(fields) {
-		pair := name + "=" + string(pyjson.AppendString(nil, fields[name], false))
+		pair := name + "=" + string(pyjson.AppendString(nil, fields[name]))
 		switch {
-		case slices.Contains(labels, name):
+		case IsLabel(name):
 			matchers = append(matchers, pair)
-		case slices.Contains(auditkit.PipelineFilterFields, name):
+		case isPipelineFilter(name):
 			filters = append(filters, pair)
 		}
 	}
@@ -43,10 +42,10 @@ func Params(q auditkit.Query, limit int) url.Values {
 	params.Set("query", Query(q))
 	params.Set("limit", strconv.Itoa(limit))
 	if q.Start != 0 {
-		params.Set("start", strconv.FormatInt(Nanoseconds(q.Start), 10))
+		params.Set("start", strconv.FormatInt(unixtime.Nanoseconds(q.Start), 10))
 	}
 	if q.End != 0 {
-		params.Set("end", strconv.FormatInt(Nanoseconds(q.End), 10))
+		params.Set("end", strconv.FormatInt(unixtime.Nanoseconds(q.End), 10))
 	}
 	for name, value := range map[string]string{"since": q.Since, "interval": q.Interval, "direction": q.Direction} {
 		if value != "" {
@@ -56,12 +55,23 @@ func Params(q auditkit.Query, limit int) url.Values {
 	return params
 }
 
-// Nanoseconds takes a value up to 1e12 as seconds, as the Python kit does.
-func Nanoseconds(v int64) int64 {
-	if v > 1e12 {
-		return v
+// IsLabel reports whether an event field is a stream label, as the Python kit's
+// label_fields and optional_label_fields; every other field is structured metadata.
+func IsLabel(field string) bool {
+	switch field {
+	case "organization_uuid", "workspace_uuid", "vrm_vendor_id", "service_name", "kb_id", "log_category":
+		return true
 	}
-	return v * 1_000_000_000
+	return false
+}
+
+func isPipelineFilter(field string) bool {
+	switch field {
+	case "source_ip", "resource_type", "description", "action", "crud", "actor_name",
+		"actor_uuid", "resource_name", "resource_uuid", "event_id", "actor_type":
+		return true
+	}
+	return false
 }
 
 func sortedKeys(m map[string]string) []string {

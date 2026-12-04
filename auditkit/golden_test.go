@@ -12,7 +12,72 @@ import (
 
 const goldenKey = "golden-signing-key"
 
-// eventFromPython maps a Python AuditEvent kwargs dict onto Event.
+func TestDefine_MatchesPythonGolden(t *testing.T) {
+	t.Parallel()
+	for _, c := range golden.Load(t, "define_event") {
+		t.Run(c.Name(), func(t *testing.T) {
+			t.Parallel()
+			var fields map[string]any
+			var key string
+			c.Decode(t, "event", &fields)
+			c.Decode(t, "key", &key)
+			want := c.Want(t)
+
+			defined, err := auditkit.Define(eventFromPython(t, fields), key)
+
+			if _, wantsError := want["error"]; wantsError {
+				if !errors.Is(err, auditkit.ErrInvalidData) {
+					t.Fatalf("want ErrInvalidData, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, wantDefined := asJSON(t, defined), asJSON(t, want["defined"]); !reflect.DeepEqual(got, wantDefined) {
+				t.Errorf("defined event\n got %v\nwant %v", got, wantDefined)
+			}
+			if !defined.Verify(key) {
+				t.Error("the event does not verify")
+			}
+		})
+	}
+}
+
+func TestDeriveEventID_MatchesPythonGolden(t *testing.T) {
+	t.Parallel()
+	for _, c := range golden.Load(t, "event_id") {
+		t.Run(c.Name(), func(t *testing.T) {
+			t.Parallel()
+			var key string
+			var want struct {
+				EventID string `json:"event_id"`
+			}
+			c.Decode(t, "key", &key)
+			c.Decode(t, "want", &want)
+			if got := auditkit.DeriveEventID(key); got != want.EventID {
+				t.Errorf("got %s want %s", got, want.EventID)
+			}
+		})
+	}
+}
+
+func TestBuildAttributes_MatchesPythonGolden(t *testing.T) {
+	t.Parallel()
+	for _, c := range golden.Load(t, "attributes") {
+		t.Run(c.Name(), func(t *testing.T) {
+			t.Parallel()
+			var input map[string]any
+			var want struct{ Output map[string]string }
+			c.Decode(t, "input", &input)
+			c.Decode(t, "want", &want)
+			if got := auditkit.BuildAttributes(input); !reflect.DeepEqual(got, want.Output) {
+				t.Errorf("\n got %v\nwant %v", got, want.Output)
+			}
+		})
+	}
+}
+
 func eventFromPython(t *testing.T, fields map[string]any) auditkit.Event {
 	t.Helper()
 	var e auditkit.Event
@@ -74,70 +139,4 @@ func asJSON(t *testing.T, v any) any {
 	c := golden.Case{"v": raw}
 	c.Decode(t, "v", &out)
 	return out
-}
-
-func TestGoldenDefineEvent(t *testing.T) {
-	t.Parallel()
-	for _, c := range golden.Load(t, "define_event") {
-		t.Run(c.Name(), func(t *testing.T) {
-			t.Parallel()
-			var fields map[string]any
-			var key string
-			c.Decode(t, "event", &fields)
-			c.Decode(t, "key", &key)
-			want := c.Want(t)
-
-			defined, err := auditkit.Define(eventFromPython(t, fields), key)
-
-			if _, wantsError := want["error"]; wantsError {
-				if !errors.Is(err, auditkit.ErrInvalidData) {
-					t.Fatalf("want ErrInvalidData, got %v", err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got, wantDefined := asJSON(t, defined), asJSON(t, want["defined"]); !reflect.DeepEqual(got, wantDefined) {
-				t.Errorf("defined event\n got %v\nwant %v", got, wantDefined)
-			}
-			if !defined.Verify(key) {
-				t.Error("the event does not verify")
-			}
-		})
-	}
-}
-
-func TestGoldenDerivedEventIDs(t *testing.T) {
-	t.Parallel()
-	for _, c := range golden.Load(t, "event_id") {
-		t.Run(c.Name(), func(t *testing.T) {
-			t.Parallel()
-			var key string
-			var want struct {
-				EventID string `json:"event_id"`
-			}
-			c.Decode(t, "key", &key)
-			c.Decode(t, "want", &want)
-			if got := auditkit.DeriveEventID(key); got != want.EventID {
-				t.Errorf("got %s want %s", got, want.EventID)
-			}
-		})
-	}
-}
-
-func TestGoldenAttributes(t *testing.T) {
-	t.Parallel()
-	for _, c := range golden.Load(t, "attributes") {
-		t.Run(c.Name(), func(t *testing.T) {
-			t.Parallel()
-			var input map[string]any
-			var want struct{ Output map[string]string }
-			c.Decode(t, "input", &input)
-			c.Decode(t, "want", &want)
-			if got := auditkit.BuildAttributes(input); !reflect.DeepEqual(got, want.Output) {
-				t.Errorf("\n got %v\nwant %v", got, want.Output)
-			}
-		})
-	}
 }

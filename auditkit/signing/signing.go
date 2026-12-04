@@ -34,7 +34,7 @@ func Canonical(e Event) []byte {
 		if i > 0 {
 			buf = append(buf, ',')
 		}
-		buf = pyjson.AppendString(buf, k, true)
+		buf = pyjson.AppendASCIIString(buf, k)
 		buf = append(buf, ':')
 		buf = appendNullable(buf, e.Labels[k])
 	}
@@ -43,9 +43,9 @@ func Canonical(e Event) []byte {
 		if i > 0 {
 			buf = append(buf, ',')
 		}
-		buf = pyjson.AppendString(buf, k, true)
+		buf = pyjson.AppendASCIIString(buf, k)
 		buf = append(buf, ':')
-		buf = pyjson.AppendString(buf, e.Metadata[k], true)
+		buf = pyjson.AppendASCIIString(buf, e.Metadata[k])
 	}
 	buf = append(buf, `},"timestamp":`...)
 	buf = strconv.AppendInt(buf, e.Timestamp, 10)
@@ -68,7 +68,7 @@ func appendNullable(buf []byte, s *string) []byte {
 	if s == nil {
 		return append(buf, "null"...)
 	}
-	return pyjson.AppendString(buf, *s, true)
+	return pyjson.AppendASCIIString(buf, *s)
 }
 
 func sortedKeys[V any](m map[string]V, skip string) []string {

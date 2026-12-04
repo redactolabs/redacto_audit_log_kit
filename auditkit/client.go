@@ -21,18 +21,24 @@ type Client struct {
 	signingKey string
 }
 
-// NewClient writes to stores, in order, and reads from reader, which must be one of them.
+// NewClient writes to stores, in order, and reads from the store with reader's
+// name, which must be one of them. Stores are matched by name, not compared, so a
+// store need not be a comparable type.
 func NewClient(stores []Store, reader Store, signingKey string) (*Client, error) {
 	if len(stores) == 0 {
 		return nil, fmt.Errorf("%w: at least one store is required", ErrConfiguration)
 	}
-	if !slices.Contains(stores, reader) {
+	i := -1
+	if reader != nil {
+		i = slices.IndexFunc(stores, func(s Store) bool { return s.Name() == reader.Name() })
+	}
+	if i < 0 {
 		return nil, fmt.Errorf("%w: the reader must be one of the stores written", ErrConfiguration)
 	}
 	if signingKey == "" {
 		return nil, fmt.Errorf("%w: %s is required", ErrConfiguration, EnvSigningKey)
 	}
-	return &Client{stores: stores, reader: reader, signingKey: signingKey}, nil
+	return &Client{stores: stores, reader: stores[i], signingKey: signingKey}, nil
 }
 
 func (c *Client) Stores() []Store { return slices.Clone(c.stores) }
@@ -68,7 +74,6 @@ func (c *Client) Report(ctx context.Context, event DefinedEvent) ([]Result, erro
 	return results, &ReportError{Errors: errs}
 }
 
-// Log defines the event and reports it.
 func (c *Client) Log(ctx context.Context, event Event) ([]Result, error) {
 	defined, err := c.Define(event)
 	if err != nil {
@@ -77,12 +82,10 @@ func (c *Client) Log(ctx context.Context, event Event) ([]Result, error) {
 	return c.Report(ctx, defined)
 }
 
-// Events returns the reader's raw query_range JSON.
 func (c *Client) Events(ctx context.Context, query Query) (json.RawMessage, error) {
 	return c.reader.Events(ctx, query)
 }
 
-// Page returns one page from the reader.
 func (c *Client) Page(ctx context.Context, query Query) (Page, error) {
 	return c.reader.Page(ctx, query)
 }

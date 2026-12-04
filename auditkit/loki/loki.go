@@ -17,11 +17,11 @@ type Config struct {
 	HTTPClient              *http.Client
 }
 
+var _ auditkit.Store = (*Store)(nil)
+
 type Store struct {
 	*lokiproto.Client
 }
-
-var _ auditkit.Store = (*Store)(nil)
 
 func New(cfg Config) (*Store, error) {
 	cutover := cfg.MetadataEscapedBeforeNS

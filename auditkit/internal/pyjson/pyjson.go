@@ -16,45 +16,24 @@ import (
 	"unicode/utf16"
 )
 
-// AppendString appends s as json.dumps writes it. With ensureASCII every rune
-// above 0x7e becomes \uXXXX (a surrogate pair above 0xffff).
-func AppendString(buf []byte, s string, ensureASCII bool) []byte {
-	const hexDigits = "0123456789abcdef"
-	unicodeEscape := func(buf []byte, r rune) []byte {
-		return append(buf, '\\', 'u', hexDigits[(r>>12)&0xf], hexDigits[(r>>8)&0xf], hexDigits[(r>>4)&0xf], hexDigits[r&0xf])
-	}
-	buf = append(buf, '"')
-	for _, r := range s {
-		switch r {
-		case '"':
-			buf = append(buf, '\\', '"')
-		case '\\':
-			buf = append(buf, '\\', '\\')
-		case '\n':
-			buf = append(buf, '\\', 'n')
-		case '\r':
-			buf = append(buf, '\\', 'r')
-		case '\t':
-			buf = append(buf, '\\', 't')
-		case '\b':
-			buf = append(buf, '\\', 'b')
-		case '\f':
-			buf = append(buf, '\\', 'f')
-		default:
-			switch {
-			case r < 0x20:
-				buf = unicodeEscape(buf, r)
-			case !ensureASCII || r <= 0x7e:
-				buf = append(buf, string(r)...)
-			case r > 0xffff:
-				r1, r2 := utf16.EncodeRune(r)
-				buf = unicodeEscape(unicodeEscape(buf, r1), r2)
-			default:
-				buf = unicodeEscape(buf, r)
-			}
-		}
-	}
-	return append(buf, '"')
+const hexDigits = "0123456789abcdef"
+
+type escaping int
+
+const (
+	keepUnicode escaping = iota
+	escapeNonASCII
+)
+
+// AppendString appends s as json.dumps(ensure_ascii=False) writes it.
+func AppendString(buf []byte, s string) []byte {
+	return appendString(buf, s, keepUnicode)
+}
+
+// AppendASCIIString appends s as json.dumps writes it by default: every rune above
+// 0x7e becomes \uXXXX (a surrogate pair above 0xffff).
+func AppendASCIIString(buf []byte, s string) []byte {
+	return appendString(buf, s, escapeNonASCII)
 }
 
 // Float formats f as Python's str(float).
@@ -113,19 +92,19 @@ func AppendValue(buf []byte, v any) []byte {
 	v = rv.Interface()
 	switch x := v.(type) {
 	case time.Time:
-		return AppendString(buf, Datetime(x), false)
+		return AppendString(buf, Datetime(x))
 	case json.Number:
 		return appendNumber(buf, x)
 	case json.Marshaler, encoding.TextMarshaler:
 		return appendMarshaled(buf, v)
 	case fmt.Stringer:
-		return AppendString(buf, x.String(), false)
+		return AppendString(buf, x.String())
 	}
 	switch rv.Kind() {
 	case reflect.Bool:
 		return strconv.AppendBool(buf, rv.Bool())
 	case reflect.String:
-		return AppendString(buf, rv.String(), false)
+		return AppendString(buf, rv.String())
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return strconv.AppendInt(buf, rv.Int(), 10)
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
@@ -133,33 +112,80 @@ func AppendValue(buf []byte, v any) []byte {
 	case reflect.Float32, reflect.Float64:
 		return appendFloat(buf, rv.Float())
 	case reflect.Map:
-		if rv.IsNil() {
-			return append(buf, "null"...)
-		}
-		switch rv.Type().Key().Kind() {
-		case reflect.String:
-			return appendObject(buf, rv)
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-			return appendIntKeyObject(buf, rv)
-		default:
-			return appendMarshaled(buf, v)
-		}
+		return appendMap(buf, rv)
 	case reflect.Slice, reflect.Array:
-		if rv.Kind() == reflect.Slice && rv.IsNil() {
-			return append(buf, "null"...)
-		}
-		buf = append(buf, '[')
-		for i := range rv.Len() {
-			if i > 0 {
-				buf = append(buf, ',')
-			}
-			buf = AppendValue(buf, rv.Index(i).Interface())
-		}
-		return append(buf, ']')
+		return appendArray(buf, rv)
 	default:
 		return appendMarshaled(buf, v)
 	}
+}
+
+func appendString(buf []byte, s string, mode escaping) []byte {
+	buf = append(buf, '"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			buf = append(buf, '\\', '"')
+		case '\\':
+			buf = append(buf, '\\', '\\')
+		case '\n':
+			buf = append(buf, '\\', 'n')
+		case '\r':
+			buf = append(buf, '\\', 'r')
+		case '\t':
+			buf = append(buf, '\\', 't')
+		case '\b':
+			buf = append(buf, '\\', 'b')
+		case '\f':
+			buf = append(buf, '\\', 'f')
+		default:
+			switch {
+			case r < 0x20:
+				buf = appendUnicodeEscape(buf, r)
+			case mode == keepUnicode || r <= 0x7e:
+				buf = append(buf, string(r)...)
+			case r > 0xffff:
+				r1, r2 := utf16.EncodeRune(r)
+				buf = appendUnicodeEscape(appendUnicodeEscape(buf, r1), r2)
+			default:
+				buf = appendUnicodeEscape(buf, r)
+			}
+		}
+	}
+	return append(buf, '"')
+}
+
+func appendUnicodeEscape(buf []byte, r rune) []byte {
+	return append(buf, '\\', 'u', hexDigits[(r>>12)&0xf], hexDigits[(r>>8)&0xf], hexDigits[(r>>4)&0xf], hexDigits[r&0xf])
+}
+
+func appendMap(buf []byte, rv reflect.Value) []byte {
+	if rv.IsNil() {
+		return append(buf, "null"...)
+	}
+	switch rv.Type().Key().Kind() {
+	case reflect.String:
+		return appendObject(buf, rv)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return appendIntKeyObject(buf, rv)
+	default:
+		return appendMarshaled(buf, rv.Interface())
+	}
+}
+
+func appendArray(buf []byte, rv reflect.Value) []byte {
+	if rv.Kind() == reflect.Slice && rv.IsNil() {
+		return append(buf, "null"...)
+	}
+	buf = append(buf, '[')
+	for i := range rv.Len() {
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		buf = AppendValue(buf, rv.Index(i).Interface())
+	}
+	return append(buf, ']')
 }
 
 func appendObject(buf []byte, rv reflect.Value) []byte {
@@ -170,7 +196,7 @@ func appendObject(buf []byte, rv reflect.Value) []byte {
 		if i > 0 {
 			buf = append(buf, ',')
 		}
-		buf = AppendString(buf, k.String(), false)
+		buf = AppendString(buf, k.String())
 		buf = append(buf, ':')
 		buf = AppendValue(buf, rv.MapIndex(k).Interface())
 	}
@@ -199,7 +225,7 @@ func appendIntKeyObject(buf []byte, rv reflect.Value) []byte {
 		} else {
 			key = strconv.FormatUint(k.Uint(), 10)
 		}
-		buf = AppendString(buf, key, false)
+		buf = AppendString(buf, key)
 		buf = append(buf, ':')
 		buf = AppendValue(buf, rv.MapIndex(k).Interface())
 	}
@@ -232,13 +258,13 @@ func appendNumber(buf []byte, n json.Number) []byte {
 func appendMarshaled(buf []byte, v any) []byte {
 	raw, err := json.Marshal(v)
 	if err != nil {
-		return AppendString(buf, fmt.Sprint(v), false)
+		return AppendString(buf, fmt.Sprint(v))
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var decoded any
 	if err := dec.Decode(&decoded); err != nil {
-		return AppendString(buf, fmt.Sprint(v), false)
+		return AppendString(buf, fmt.Sprint(v))
 	}
 	return AppendValue(buf, decoded)
 }

@@ -6,6 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,7 +18,12 @@ import (
 	"github.com/redactolabs/redacto_audit_log_kit/auditkit/loki"
 )
 
-func TestReportPushesTheDefinedEventAsLoki(t *testing.T) {
+type tiedEvent struct {
+	timestamp int64
+	signature string
+}
+
+func TestReport_PushesDefinedEventAsLokiStream(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore(t, http.StatusNoContent, "")
 	store, err := loki.New(loki.Config{BaseURL: f.URL + "//"})
@@ -52,7 +60,7 @@ func TestReportPushesTheDefinedEventAsLoki(t *testing.T) {
 	}
 }
 
-func TestAuditServerSendsItsCredentialsAsBasicAuth(t *testing.T) {
+func TestAuditServerReport_SendsCredentialsAsBasicAuth(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore(t, http.StatusNoContent, "")
 	store, err := auditserver.New(auditserver.Config{BaseURL: f.withCredentials() + "/"})
@@ -74,7 +82,7 @@ func TestAuditServerSendsItsCredentialsAsBasicAuth(t *testing.T) {
 	}
 }
 
-func TestAnUnreachableStoreIsRetryableAndHidesTheSecret(t *testing.T) {
+func TestReport_UnreachableStoreRetryableWithoutSecret(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore(t, http.StatusNoContent, "")
 	url := f.withCredentials()
@@ -94,7 +102,7 @@ func TestAnUnreachableStoreIsRetryableAndHidesTheSecret(t *testing.T) {
 	}
 }
 
-func TestEventsReturnsTheRawJSONAndRejectsABadQuery(t *testing.T) {
+func TestEvents_RawJSONAndBadQueryRejected(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore(t, http.StatusOK, `{"status":"success","data":{"result":[]}}`)
 	store, _ := loki.New(loki.Config{BaseURL: f.URL})
@@ -108,7 +116,7 @@ func TestEventsReturnsTheRawJSONAndRejectsABadQuery(t *testing.T) {
 	}
 }
 
-func TestAMalformedResponseIsAProcessingError(t *testing.T) {
+func TestPage_MalformedResponseIsProcessingError(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{
 		"not json":      `<html>`,
@@ -127,7 +135,7 @@ func TestAMalformedResponseIsAProcessingError(t *testing.T) {
 	}
 }
 
-func TestNewRefusesABadBaseURL(t *testing.T) {
+func TestNew_BadBaseURLFails(t *testing.T) {
 	t.Parallel()
 	for name, base := range map[string]string{"empty": "", "no scheme": "loki:3100", "ftp": "ftp://loki"} {
 		t.Run(name, func(t *testing.T) {
@@ -139,7 +147,7 @@ func TestNewRefusesABadBaseURL(t *testing.T) {
 	}
 }
 
-func TestAuditServerRefusesAURLWithoutCredentialsWithoutEchoingIt(t *testing.T) {
+func TestAuditServerNew_NoCredentialsFailsWithoutEchoingURL(t *testing.T) {
 	t.Parallel()
 	for name, base := range map[string]string{
 		"none":         "http://audit-server:8080/audit",
@@ -156,7 +164,7 @@ func TestAuditServerRefusesAURLWithoutCredentialsWithoutEchoingIt(t *testing.T) 
 	}
 }
 
-func TestLokiUnescapesOnlyBeforeTheCutover(t *testing.T) {
+func TestLokiPage_UnescapesOnlyBeforeCutover(t *testing.T) {
 	t.Parallel()
 	body := `{"data":{"result":[{"stream":{"resource_name":"a \\\"b\\\""},"values":[["30","new"],["10","old"]]}]}}`
 	f := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
@@ -173,7 +181,7 @@ func TestLokiUnescapesOnlyBeforeTheCutover(t *testing.T) {
 	}
 }
 
-func TestACancelledCallerIsDistinguishableFromAnOutage(t *testing.T) {
+func TestReport_CancelledCallerDistinguishableFromOutage(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore(t, http.StatusNoContent, "")
 	store, err := auditserver.New(auditserver.Config{BaseURL: f.withCredentials()})
@@ -193,7 +201,7 @@ func TestACancelledCallerIsDistinguishableFromAnOutage(t *testing.T) {
 	}
 }
 
-func TestAPageTokenAtTheEpochEndsPagingWithoutAQuery(t *testing.T) {
+func TestPage_EpochTokenEndsWithoutQuery(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore(t, http.StatusOK, `{"data":{"result":[]}}`)
 	store, _ := loki.New(loki.Config{BaseURL: f.URL})
@@ -203,4 +211,73 @@ func TestAPageTokenAtTheEpochEndsPagingWithoutAQuery(t *testing.T) {
 	if err != nil || len(page.Events) != 0 || page.NextPageToken != nil || f.lastQuery() != nil {
 		t.Errorf("got %+v, %v, query %v", page, err, f.lastQuery())
 	}
+}
+
+func TestPage_TieAcrossPagesReturnsEveryEventOnce(t *testing.T) {
+	t.Parallel()
+	const ts = 1_795_219_200_000_000_000
+	f := newLokiLikeStore(t, []tiedEvent{{ts + 10, "x"}, {ts, "a"}, {ts, "b"}, {ts, "c"}, {ts, "d"}, {ts - 10, "e"}})
+	for _, limit := range []int{1, 2, 3, 5} {
+		t.Run(strconv.Itoa(limit), func(t *testing.T) {
+			t.Parallel()
+			store, err := loki.New(loki.Config{BaseURL: f.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var signatures []string
+			var timestamps []int64
+			q := auditkit.Query{Limit: limit}
+			for range 10 {
+				page, err := store.Page(t.Context(), q)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, e := range page.Events {
+					signatures = append(signatures, e.Metadata["event_signature"])
+					timestamps = append(timestamps, e.Timestamp)
+				}
+				if page.NextPageToken == nil {
+					break
+				}
+				q.PageToken = *page.NextPageToken
+			}
+
+			slices.Sort(signatures)
+			if !slices.Equal(signatures, []string{"a", "b", "c", "d", "e", "x"}) {
+				t.Errorf("got %v, want every event once", signatures)
+			}
+			if !slices.IsSortedFunc(timestamps, func(a, b int64) int { return int(b - a) }) {
+				t.Errorf("timestamps not newest first: %v", timestamps)
+			}
+		})
+	}
+}
+
+// newLokiLikeStore answers query_range as Loki does: the newest limit events before
+// end, taking events that share a timestamp at the cut in its own order, not Page's.
+func newLokiLikeStore(t *testing.T, events []tiedEvent) *httptest.Server {
+	t.Helper()
+	sort.Slice(events, func(i, j int) bool {
+		a, b := events[i], events[j]
+		return a.timestamp > b.timestamp || (a.timestamp == b.timestamp && a.signature < b.signature)
+	})
+	f := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		end, _ := strconv.ParseInt(r.URL.Query().Get("end"), 10, 64)
+		var result []any
+		for _, e := range events {
+			if len(result) == limit {
+				break
+			}
+			if end == 0 || e.timestamp < end {
+				result = append(result, map[string]any{
+					"stream": map[string]string{"event_signature": e.signature},
+					"values": [][]string{{strconv.FormatInt(e.timestamp, 10), "line"}},
+				})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"result": result}})
+	}))
+	t.Cleanup(f.Close)
+	return f
 }

@@ -21,7 +21,7 @@ import (
 //	go test -run Integration ./...
 //
 // Without AUDITKIT_TEST_AUDIT_SERVER_URL only Loki is written and read.
-func TestIntegrationWriteThenPageThroughEveryStore(t *testing.T) {
+func TestClientIntegration_WriteThenPageEveryStore(t *testing.T) {
 	t.Parallel()
 	lokiURL, auditServerURL := os.Getenv("AUDITKIT_TEST_LOKI_URL"), os.Getenv("AUDITKIT_TEST_AUDIT_SERVER_URL")
 	if testing.Short() || lokiURL == "" {
@@ -92,48 +92,72 @@ func TestIntegrationWriteThenPageThroughEveryStore(t *testing.T) {
 // pageThrough reads every page, retrying the walk until the store has ingested n events.
 func pageThrough(t *testing.T, store auditkit.Store, q auditkit.Query, n int) []auditkit.Record {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	retry := time.NewTicker(time.Second)
+	defer retry.Stop()
 	for {
-		var records []auditkit.Record
-		page := q
-		for {
-			got, err := store.Page(t.Context(), page)
-			if err != nil {
-				t.Fatalf("%s: %v", store.Name(), err)
-			}
-			records = append(records, got.Events...)
-			if got.NextPageToken == nil {
-				break
-			}
-			page.PageToken = *got.NextPageToken
-		}
-		if len(records) == n || time.Now().After(deadline) {
-			if len(records) != n {
-				t.Fatalf("%s: %d events, want %d", store.Name(), len(records), n)
-			}
+		records := readAllPages(t, store, q)
+		if len(records) == n {
 			return records
 		}
-		time.Sleep(time.Second)
+		select {
+		case <-ctx.Done():
+			t.Fatalf("%s: %d events, want %d", store.Name(), len(records), n)
+		case <-retry.C:
+		}
+	}
+}
+
+func readAllPages(t *testing.T, store auditkit.Store, q auditkit.Query) []auditkit.Record {
+	t.Helper()
+	var records []auditkit.Record
+	for {
+		page, err := store.Page(t.Context(), q)
+		if err != nil {
+			t.Fatalf("%s: %v", store.Name(), err)
+		}
+		records = append(records, page.Events...)
+		if page.NextPageToken == nil {
+			return records
+		}
+		q.PageToken = *page.NextPageToken
 	}
 }
 
 func waitUntilReady(t *testing.T, url string) {
 	t.Helper()
-	deadline := time.Now().Add(90 * time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	retry := time.NewTicker(time.Second)
+	defer retry.Stop()
 	for {
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		resp, err := http.DefaultClient.Do(req)
-		cancel()
+		err := probe(ctx, url)
 		if err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return
-			}
+			return
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-ctx.Done():
 			t.Fatalf("%s not ready: %v", url, err)
+		case <-retry.C:
 		}
-		time.Sleep(time.Second)
 	}
+}
+
+func probe(ctx context.Context, url string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	return nil
 }

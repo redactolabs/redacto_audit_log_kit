@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/redactolabs/redacto_audit_log_kit/auditkit/internal/unixtime"
 	"github.com/redactolabs/redacto_audit_log_kit/auditkit/signing"
 )
 
@@ -16,6 +17,20 @@ type DefinedEvent struct {
 	StructuredMetadata map[string]string  `json:"structured_metadata"`
 }
 
+// Verify reports whether the event's event_signature matches its content.
+func (d DefinedEvent) Verify(signingKey string) bool {
+	return signing.Verify(d.signed(), signingKey, d.StructuredMetadata[signing.SignatureKey])
+}
+
+func (d DefinedEvent) signed() signing.Event {
+	return signing.Event{
+		Timestamp: d.Timestamp,
+		Body:      d.Body,
+		Labels:    d.Labels,
+		Metadata:  d.StructuredMetadata,
+	}
+}
+
 // Define builds and signs the event as events.define_event does, so every store,
 // and every kit, gets the same timestamp and signature for it.
 func Define(event Event, signingKey string) (DefinedEvent, error) {
@@ -25,12 +40,9 @@ func Define(event Event, signingKey string) (DefinedEvent, error) {
 	if err := event.Validate(); err != nil {
 		return DefinedEvent{}, err
 	}
-	timestamp := event.CreatedNS
-	switch {
-	case timestamp == 0:
-		timestamp = time.Now().UnixNano()
-	case timestamp <= 1e12:
-		timestamp *= 1_000_000_000
+	timestamp := time.Now().UnixNano()
+	if event.CreatedNS != 0 {
+		timestamp = unixtime.Nanoseconds(event.CreatedNS)
 	}
 
 	labels := map[string]*string{
@@ -75,18 +87,4 @@ func Define(event Event, signingKey string) (DefinedEvent, error) {
 	}
 	metadata[signing.SignatureKey] = signing.Compute(defined.signed(), signingKey)
 	return defined, nil
-}
-
-func (d DefinedEvent) signed() signing.Event {
-	return signing.Event{
-		Timestamp: d.Timestamp,
-		Body:      d.Body,
-		Labels:    d.Labels,
-		Metadata:  d.StructuredMetadata,
-	}
-}
-
-// Verify reports whether the event's event_signature matches its content.
-func (d DefinedEvent) Verify(signingKey string) bool {
-	return signing.Verify(d.signed(), signingKey, d.StructuredMetadata[signing.SignatureKey])
 }

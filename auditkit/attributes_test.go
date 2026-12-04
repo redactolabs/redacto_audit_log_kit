@@ -9,7 +9,7 @@ import (
 	"github.com/redactolabs/redacto_audit_log_kit/auditkit"
 )
 
-func TestBuildAttributesReadsThroughPointersAndSkipsNilOnes(t *testing.T) {
+func TestBuildAttributes_ReadsThroughPointersAndSkipsNil(t *testing.T) {
 	t.Parallel()
 	reason := "manual"
 	var missing *string
@@ -31,7 +31,7 @@ func TestBuildAttributesReadsThroughPointersAndSkipsNilOnes(t *testing.T) {
 	}
 }
 
-func TestSecondsThatOverflowNanosecondsAreRejected(t *testing.T) {
+func TestValidate_SecondsOverflowingNanosecondsRejected(t *testing.T) {
 	t.Parallel()
 	event := anEvent()
 	event.CreatedNS = 10_000_000_000

@@ -19,7 +19,6 @@ import (
 
 const secret = "s3cret-client-key"
 
-// fakeStore answers every request with status and body, and records the last query.
 type fakeStore struct {
 	*httptest.Server
 	mu    sync.Mutex
@@ -56,45 +55,7 @@ func (f *fakeStore) withCredentials() string {
 	return strings.Replace(f.URL, "http://", "http://consent:"+secret+"@", 1) + "/audit"
 }
 
-func newStore(t *testing.T, name string, f *fakeStore, escapedBefore int64) auditkit.Store {
-	t.Helper()
-	var store auditkit.Store
-	var err error
-	switch name {
-	case auditkit.StoreLoki:
-		store, err = loki.New(loki.Config{BaseURL: f.URL, MetadataEscapedBeforeNS: escapedBefore})
-	case auditkit.StoreAuditServer:
-		store, err = auditserver.New(auditserver.Config{BaseURL: f.withCredentials()})
-	default:
-		t.Fatalf("unknown store %q", name)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return store
-}
-
-func query(t *testing.T, c golden.Case) auditkit.Query {
-	t.Helper()
-	var fields struct {
-		OrganizationUUID string      `json:"organization_uuid"`
-		ServiceName      string      `json:"service_name"`
-		Limit            json.Number `json:"limit"`
-		PageToken        string      `json:"page_token"`
-	}
-	c.Decode(t, "query", &fields)
-	q := auditkit.Query{OrganizationUUID: fields.OrganizationUUID, ServiceName: fields.ServiceName, PageToken: fields.PageToken}
-	if fields.Limit != "" {
-		limit, err := fields.Limit.Int64()
-		if err != nil {
-			t.Fatal(err)
-		}
-		q.Limit = int(limit)
-	}
-	return q
-}
-
-func TestGoldenPages(t *testing.T) {
+func TestPage_MatchesPythonGolden(t *testing.T) {
 	t.Parallel()
 	for _, c := range golden.Load(t, "page") {
 		t.Run(c.Name(), func(t *testing.T) {
@@ -149,7 +110,7 @@ func TestGoldenPages(t *testing.T) {
 	}
 }
 
-func TestGoldenErrors(t *testing.T) {
+func TestReport_ErrorsMatchPythonGolden(t *testing.T) {
 	t.Parallel()
 	for _, c := range golden.Load(t, "errors") {
 		t.Run(c.Name(), func(t *testing.T) {
@@ -183,6 +144,48 @@ func TestGoldenErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func newStore(t *testing.T, name string, f *fakeStore, escapedBefore int64) auditkit.Store {
+	t.Helper()
+	var store auditkit.Store
+	var err error
+	switch name {
+	case auditkit.StoreLoki:
+		store, err = loki.New(loki.Config{BaseURL: f.URL, MetadataEscapedBeforeNS: escapedBefore})
+	case auditkit.StoreAuditServer:
+		store, err = auditserver.New(auditserver.Config{BaseURL: f.withCredentials()})
+	default:
+		t.Fatalf("unknown store %q", name)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+func query(t *testing.T, c golden.Case) auditkit.Query {
+	t.Helper()
+	var fields struct {
+		OrganizationUUID string      `json:"organization_uuid"`
+		ServiceName      string      `json:"service_name"`
+		Limit            json.Number `json:"limit"`
+		PageToken        string      `json:"page_token"`
+		Direction        string      `json:"direction"`
+	}
+	c.Decode(t, "query", &fields)
+	q := auditkit.Query{
+		OrganizationUUID: fields.OrganizationUUID, ServiceName: fields.ServiceName,
+		PageToken: fields.PageToken, Direction: fields.Direction,
+	}
+	if fields.Limit != "" {
+		limit, err := fields.Limit.Int64()
+		if err != nil {
+			t.Fatal(err)
+		}
+		q.Limit = int(limit)
+	}
+	return q
 }
 
 func definedEvent() auditkit.DefinedEvent {

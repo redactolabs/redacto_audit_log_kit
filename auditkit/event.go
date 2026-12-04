@@ -3,6 +3,8 @@ package auditkit
 import (
 	"fmt"
 	"regexp"
+
+	"github.com/redactolabs/redacto_audit_log_kit/auditkit/internal/unixtime"
 )
 
 type LogCategory string
@@ -29,17 +31,6 @@ const (
 	MaxAttributeKeyLength  = 64
 	MaxAttributeValueBytes = 8192
 	MaxAttributesBytes     = 49152
-)
-
-// The event contract: which fields are stream labels and which are queried with a
-// pipeline filter. Everything else travels as structured metadata.
-var (
-	LabelFields          = []string{"organization_uuid", "workspace_uuid", "vrm_vendor_id", "service_name", "kb_id"}
-	OptionalLabelFields  = []string{"log_category"}
-	PipelineFilterFields = []string{
-		"source_ip", "resource_type", "description", "action", "crud", "actor_name",
-		"actor_uuid", "resource_name", "resource_uuid", "event_id", "actor_type",
-	}
 )
 
 var (
@@ -76,9 +67,6 @@ type Event struct {
 	Attributes  map[string]string
 }
 
-// String returns a pointer to s, for Event fields.
-func String(s string) *string { return &s }
-
 // Validate applies the Python kit's AuditEvent validators.
 func (e *Event) Validate() error {
 	switch e.LogCategory {
@@ -94,17 +82,16 @@ func (e *Event) Validate() error {
 	if e.EventID != nil && !eventIDPattern.MatchString(*e.EventID) {
 		return fmt.Errorf("%w: event_id must be a lowercase canonical UUID string", ErrInvalidData)
 	}
-	if overflowsAsSeconds(e.CreatedNS) {
+	if e.CreatedNS < 0 {
+		return fmt.Errorf("%w: created must not be negative", ErrInvalidData)
+	}
+	if unixtime.OverflowsAsSeconds(e.CreatedNS) {
 		return fmt.Errorf("%w: created in seconds overflows nanoseconds", ErrInvalidData)
 	}
 	return validateAttributes(e.Attributes)
 }
 
-// overflowsAsSeconds reports whether v, taken as seconds (up to 1e12), no longer
-// fits in int64 nanoseconds.
-func overflowsAsSeconds(v int64) bool {
-	return v > maxTimestamp/1_000_000_000 && v <= 1e12
-}
+func String(s string) *string { return &s }
 
 func validateAttributes(attributes map[string]string) error {
 	if attributes == nil {

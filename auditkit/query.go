@@ -1,11 +1,15 @@
 package auditkit
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+
+	"github.com/redactolabs/redacto_audit_log_kit/auditkit/internal/unixtime"
+)
 
 const (
 	MaxLimit     = 1000
 	DefaultLimit = 100
-	maxTimestamp = 1<<63 - 1
 )
 
 // Query mirrors redacto_audit_log_kit.schema.SearchQuery. An empty field is
@@ -32,10 +36,11 @@ type Query struct {
 	Limit int
 	// Start and End are Unix nanoseconds; like the Python kit, a value up to 1e12 is
 	// taken as seconds. End is exclusive.
-	Start     int64
-	End       int64
-	Since     string
-	Interval  string
+	Start    int64
+	End      int64
+	Since    string
+	Interval string
+	// Direction applies to Events only: Page reads newest first and rejects "forward".
 	Direction string
 	// PageToken is a Page's NextPageToken, passed back for the next page. It is
 	// opaque: never build or parse one.
@@ -75,12 +80,12 @@ func (q Query) Fields() map[string]string {
 // Validate applies the Python kit's SearchQuery validators.
 func (q Query) Validate() error {
 	if q.Limit < 0 || q.Limit > MaxLimit {
-		return fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidData, MaxLimit)
+		return fmt.Errorf("%w: limit must be between 1 and %d, or 0 for %d", ErrInvalidData, MaxLimit, DefaultLimit)
 	}
 	if q.Start < 0 || q.End < 0 {
-		return fmt.Errorf("%w: start and end must be between 0 and %d", ErrInvalidData, int64(maxTimestamp))
+		return fmt.Errorf("%w: start and end must be between 0 and %d", ErrInvalidData, int64(math.MaxInt64))
 	}
-	if overflowsAsSeconds(q.Start) || overflowsAsSeconds(q.End) {
+	if unixtime.OverflowsAsSeconds(q.Start) || unixtime.OverflowsAsSeconds(q.End) {
 		return fmt.Errorf("%w: start or end in seconds overflows nanoseconds", ErrInvalidData)
 	}
 	switch q.LogCategory {

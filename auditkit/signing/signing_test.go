@@ -15,7 +15,7 @@ type goldenEvent struct {
 	StructuredMetadata map[string]string  `json:"structured_metadata"`
 }
 
-func TestGoldenSignatures(t *testing.T) {
+func TestCompute_MatchesPythonGolden(t *testing.T) {
 	t.Parallel()
 	for _, c := range golden.Load(t, "signing") {
 		t.Run(c.Name(), func(t *testing.T) {
@@ -45,7 +45,7 @@ func TestGoldenSignatures(t *testing.T) {
 	}
 }
 
-func TestVerifyRejectsTamperingAndOtherKeys(t *testing.T) {
+func TestVerify_RejectsTamperingAndOtherKeys(t *testing.T) {
 	t.Parallel()
 	body := "consent granted"
 	event := signing.Event{Timestamp: 1, Body: &body, Labels: map[string]*string{}, Metadata: map[string]string{"action": "a"}}

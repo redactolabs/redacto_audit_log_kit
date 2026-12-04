@@ -30,7 +30,6 @@ func (c Case) Decode(t *testing.T, field string, v any) {
 	}
 }
 
-// Want decodes the case's expected output.
 func (c Case) Want(t *testing.T) map[string]json.RawMessage {
 	t.Helper()
 	var want map[string]json.RawMessage

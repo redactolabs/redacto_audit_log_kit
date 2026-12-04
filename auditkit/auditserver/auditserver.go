@@ -19,16 +19,10 @@ type Config struct {
 	HTTPClient *http.Client
 }
 
-type Store struct {
-	*lokiproto.Client
-}
-
 var _ auditkit.Store = (*Store)(nil)
 
-// Hints says what to fix for a rejection that config, not the event, causes.
-var Hints = map[int]string{
-	http.StatusUnauthorized: "the credentials in " + auditkit.EnvAuditServerBaseURL + " were rejected",
-	http.StatusForbidden:    "this client may not use this service_name; add it to its AUDIT_CLIENTS entry",
+type Store struct {
+	*lokiproto.Client
 }
 
 // New refuses a base URL without client credentials, without echoing the URL.
@@ -38,7 +32,12 @@ func New(cfg Config) (*Store, error) {
 		BaseURLEnv: auditkit.EnvAuditServerBaseURL,
 		BaseURL:    cfg.BaseURL,
 		HTTPClient: cfg.HTTPClient,
-		Hints:      Hints,
+		Hints: map[int]string{
+			http.StatusUnauthorized: "the credentials in " + auditkit.EnvAuditServerBaseURL + " were rejected",
+			http.StatusForbidden:    "this client may not use this service_name; add it to its AUDIT_CLIENTS entry",
+		},
+		// Rejected credentials are a deploy fix, not a bad event: retry until they are fixed.
+		RetryableClientErrors: []int{http.StatusUnauthorized, http.StatusForbidden},
 	})
 	if err != nil {
 		return nil, err

@@ -13,6 +13,15 @@ import (
 	"strings"
 )
 
+// Sentinel errors, named after the Python kit's exceptions. Check them with errors.Is.
+var (
+	ErrConfiguration   = errors.New("auditkit: configuration error")
+	ErrConnection      = errors.New("auditkit: connection error")
+	ErrExternalService = errors.New("auditkit: external service error")
+	ErrInvalidData     = errors.New("auditkit: invalid data")
+	ErrEventProcessing = errors.New("auditkit: event processing error")
+)
+
 // Store is one audit backend. Implementations live in the loki and auditserver
 // packages; factory builds them from env.
 type Store interface {
@@ -27,15 +36,6 @@ type Result struct {
 	Store      string
 	StatusCode int
 }
-
-// Sentinel errors, named after the Python kit's exceptions. Check them with errors.Is.
-var (
-	ErrConfiguration   = errors.New("auditkit: configuration error")
-	ErrConnection      = errors.New("auditkit: connection error")
-	ErrExternalService = errors.New("auditkit: external service error")
-	ErrInvalidData     = errors.New("auditkit: invalid data")
-	ErrEventProcessing = errors.New("auditkit: event processing error")
-)
 
 // StoreError is a store's rejection or an unreachable store. It wraps
 // ErrExternalService or ErrConnection.
@@ -75,6 +75,22 @@ func (e *StoreError) Unwrap() []error {
 	return []error{e.Err, e.Cause}
 }
 
+// ReportError is returned when more than one store failed. Errors holds every
+// failure, retryable ones first, so errors.As finds a retryable one first.
+type ReportError struct {
+	Errors []error
+}
+
+func (e *ReportError) Error() string {
+	parts := make([]string, len(e.Errors))
+	for i, err := range e.Errors {
+		parts[i] = err.Error()
+	}
+	return strings.Join(parts, "; also failed: ")
+}
+
+func (e *ReportError) Unwrap() []error { return e.Errors }
+
 // IsRetryable reports whether err, or any store error inside it, is worth retrying:
 // an unreachable store or a rejection that is not permanent.
 func IsRetryable(err error) bool {
@@ -93,19 +109,3 @@ func IsRetryable(err error) bool {
 	}
 	return false
 }
-
-// ReportError is returned when more than one store failed. Errors holds every
-// failure, retryable ones first, so errors.As finds a retryable one first.
-type ReportError struct {
-	Errors []error
-}
-
-func (e *ReportError) Error() string {
-	parts := make([]string, len(e.Errors))
-	for i, err := range e.Errors {
-		parts[i] = err.Error()
-	}
-	return strings.Join(parts, "; also failed: ")
-}
-
-func (e *ReportError) Unwrap() []error { return e.Errors }
