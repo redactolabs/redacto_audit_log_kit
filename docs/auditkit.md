@@ -1,4 +1,4 @@
-# auditkit — Go Audit Log Kit Design Document
+# auditkit: Go Audit Log Kit Design Document
 
 **Date:** 2026-11-26
 **Scope:** Design of `github.com/redactolabs/redacto_audit_log_kit/auditkit`, the Go side of the Redacto audit log kit, laid out to the `redacto-go` conventions.
@@ -25,7 +25,7 @@ redacto_audit_log_kit/                  # repo root: the Python package stays he
 │   └── tests/test_golden.py            # writes and replays the golden cases
 └── auditkit/                           # go.mod: github.com/redactolabs/redacto_audit_log_kit/auditkit (stdlib only)
     ├── auditkit.go                     # Store interface, sentinel errors, StoreError, ReportError
-    ├── event.go                        # Event, LogCategory, ActorType, field sets, Validate
+    ├── event.go                        # Event, LogCategory, ActorType, Validate
     ├── attributes.go                   # BuildAttributes, AttributeKey, AttributeValue
     ├── eventid.go                      # NewEventID (UUIDv7), DeriveEventID (UUIDv5)
     ├── define.go                       # Define, DefinedEvent, Verify
@@ -37,7 +37,8 @@ redacto_audit_log_kit/                  # repo root: the Python package stays he
     ├── auditserver/                    # audit-server store
     ├── factory/                        # Client from env
     ├── internal/lokiproto/             # push / query_range / page client both stores share
-    ├── internal/logql/                 # LogQL query and query_range params
+    ├── internal/logql/                 # LogQL query and query_range params, label and filter fields
+    ├── internal/unixtime/              # the seconds-or-nanoseconds rule for event and query times
     ├── internal/pyjson/                # CPython-compatible json.dumps / str
     ├── internal/golden/                # golden case loader for the tests
     └── testdata/golden/*.json          # shared with the Python tests
@@ -87,7 +88,8 @@ func (c *Client) Page(ctx context.Context, query Query) (Page, error)
 
 - `Event` fields are pointers: nil is Python's `None` (a nil label is sent as `null`, a nil metadata field is left out) and `""` is sent as `""`. `auditkit.String` makes a pointer.
 - `Client.Report` writes every store in order. More than one failure comes back as `*ReportError`, retryable failures first, so `errors.As` finds a retryable one first and `IsRetryable` is true while any store can still take the event.
-- `Page` returns up to `Limit` events newest first, ties ordered by `event_signature`, with attributes split out and Loki's escaping undone. `NextPageToken` is opaque: pass it back as `Query.PageToken`, never parse it.
+- `NewClient` picks the reader by name from the stores it writes, so a store need not be a comparable type.
+- `Page` returns up to `Limit` events newest first, ties ordered by `event_signature`, with attributes split out and Loki's escaping undone. `NextPageToken` is opaque: pass it back as `Query.PageToken`, never parse it. It is the timestamp the next page ends before or, when a page ends inside a run of events sharing one timestamp, that timestamp and short IDs of the events at it already returned, so the next page reads the timestamp again and skips only those. `Direction` applies to `Events` only; `Page` rejects `"forward"`.
 
 ### 3.2 Errors
 
@@ -99,14 +101,14 @@ var (
 type StoreError struct {
     Store      string
     StatusCode int
-    Permanent  bool   // 400, 401, 403, 413, 415: retrying cannot help
+    Permanent  bool   // retrying cannot help: any 4xx but 429, and audit-server's 401 and 403
     Body       string // the store's reply, at most 512 bytes
     Hint       string // what to fix, for audit-server's 401 and 403
     Err        error  // ErrExternalService or ErrConnection
 }
 ```
 
-Names follow the Python kit's exceptions. Check the kind with `errors.Is` and the details with `errors.As`. No error carries a store URL, so audit-server's client secret never reaches a log.
+5xx and 429 are the store's trouble and retried. audit-server's 401 and 403 are retried too: rejected credentials are a deploy fix, not a bad event, as the ledger treats them today. Names follow the Python kit's exceptions. Check the kind with `errors.Is` and the details with `errors.As`. No error carries a store URL, so audit-server's client secret never reaches a log.
 
 ### 3.3 `loki`, `auditserver`, `factory`
 
@@ -114,7 +116,7 @@ Names follow the Python kit's exceptions. Check the kind with `errors.Is` and th
 |---|---|---|
 | `loki` | `BaseURL`, `MetadataEscapedBeforeNS`, `HTTPClient` | http(s) URL; trailing `/` dropped |
 | `auditserver` | `BaseURL` with `<client-id>:<client-secret>@`, `HTTPClient` | as `loki`, plus client credentials present |
-| `factory` | `Backend`, `ReadFrom`, URLs, `SigningKey`, cutover | backend and read store known, reader is written |
+| `factory` | `Backend`, `ReadFrom`, URLs, `SigningKey`, cutover, `Logger` | backend and read store known, reader is written; logs `audit_server_base_url_ignored` when `AuditServerBaseURL` is set but `Backend` does not write audit-server |
 
 `factory.FromEnv()` reads `AUDIT_LOG_BACKEND`, `AUDIT_LOG_READ_FROM`, `LOKI_BASE_URL`, `AUDIT_SERVER_BASE_URL`, `AUDIT_LOG_SIGNING_KEY` and `LOKI_METADATA_ESCAPED_BEFORE_NS`, the same variables as the Python kit.
 
@@ -153,7 +155,22 @@ CI fails below 80% coverage. After a deliberate behaviour change, `make golden` 
 
 ---
 
-## 7. Deliberate differences from the Python kit
+## 7. Moving the consent ledger onto this kit
+
+The ledger's own Loki client (`ledger/internal/audit/loki.go`) differs from the kit in ways that change signatures, so the switch needs these, or re-pushed outbox rows get new signatures and audit-server stores them twice:
+
+| Ledger today | Kit | What the ledger does when it switches |
+|---|---|---|
+| Signs a missing `workspace_uuid` or `kb_id` as the string `"null"` | Signs a nil label as JSON `null` | Pass `auditkit.String("null")` for those labels. A verifier of stored ledger events has to accept both forms. |
+| Always sends `actor_uuid`, `resource_name` and `resource_uuid`, even as `""` | Leaves out a nil metadata field | Pass `auditkit.String("")` for them. |
+| Refuses a signing key under 32 bytes | No minimum (decision 7) | Keep its own check. |
+| Signs at relay time | `Define` stamps a zero `CreatedNS` with the current time | Call `Define` in the relay with `CreatedNS` taken from the outbox row, so a retry carries the same signature. |
+| Writes audit-server whenever `AUDIT_SERVER_BASE_URL` is set | Writes it only with `AUDIT_LOG_BACKEND=dual` (or `audit_server`) | Set `AUDIT_LOG_BACKEND=dual`; otherwise the kit logs `audit_server_base_url_ignored` and writes Loki only. |
+| Retries 5xx, 429 and audit-server's 401/403; parks every other rejection | The same (decision 8) | Use `StoreError.Permanent` or `auditkit.IsRetryable` as they are. |
+
+---
+
+## 8. Deliberate differences from the Python kit
 
 | Area | Python | Go | Why |
 |---|---|---|---|
@@ -167,7 +184,7 @@ CI fails below 80% coverage. After a deliberate behaviour change, `make golden` 
 
 ---
 
-## 8. Decisions Log
+## 9. Decisions Log
 
 | # | Decision | Rationale |
 |---|---|---|
@@ -178,3 +195,6 @@ CI fails below 80% coverage. After a deliberate behaviour change, `make golden` 
 | 5 | Sentinel errors plus `StoreError` | `redacto-go` decision 10: same mental model as the Python exceptions |
 | 6 | Retryable failures first in `ReportError` | A caller that skips permanent errors still retries a store that can take the event |
 | 7 | No minimum signing key length in the kit | Same as Python; a service may enforce its own (the ledger requires 32 bytes) |
+| 8 | 5xx and 429 retryable, audit-server's 401 and 403 retryable, every other 4xx permanent | The ledger's rule: rejected credentials are a deploy fix, while a bad event never succeeds on retry |
+| 9 | A page that ends inside a run of events sharing a timestamp hands back tie IDs in its token | query_range's `end` is exclusive, so a bare timestamp token lost the rest of the run; a bare timestamp is still issued, and still accepted, at any other page end |
+| 10 | `AUDIT_SERVER_BASE_URL` with a backend that does not write audit-server warns, it does not fail | Rolling back to `loki` stays a single env change |
