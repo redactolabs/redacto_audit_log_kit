@@ -32,7 +32,7 @@
     "store": "loki",
     "want": {
       "hint": "",
-      "permanent": false
+      "permanent": true
     }
   },
   {
@@ -47,6 +47,15 @@
   {
     "name": "loki_415",
     "status": 415,
+    "store": "loki",
+    "want": {
+      "hint": "",
+      "permanent": true
+    }
+  },
+  {
+    "name": "loki_422",
+    "status": 422,
     "store": "loki",
     "want": {
       "hint": "",
@@ -104,7 +113,7 @@
     "store": "audit_server",
     "want": {
       "hint": "the credentials in AUDIT_SERVER_BASE_URL were rejected",
-      "permanent": true
+      "permanent": false
     }
   },
   {
@@ -113,7 +122,7 @@
     "store": "audit_server",
     "want": {
       "hint": "this client may not use this service_name; add it to its AUDIT_CLIENTS entry",
-      "permanent": true
+      "permanent": false
     }
   },
   {
@@ -122,7 +131,7 @@
     "store": "audit_server",
     "want": {
       "hint": "",
-      "permanent": false
+      "permanent": true
     }
   },
   {
@@ -137,6 +146,15 @@
   {
     "name": "audit_server_415",
     "status": 415,
+    "store": "audit_server",
+    "want": {
+      "hint": "",
+      "permanent": true
+    }
+  },
+  {
+    "name": "audit_server_422",
+    "status": 422,
     "store": "audit_server",
     "want": {
       "hint": "",

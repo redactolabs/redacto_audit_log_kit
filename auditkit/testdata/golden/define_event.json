@@ -202,6 +202,29 @@
       "action": "consent.granted",
       "actor_name": "Asha",
       "actor_uuid": "a-1",
+      "created": -20000000000,
+      "crud": "create",
+      "description": "consent granted",
+      "organization_uuid": "11111111-2222-3333-4444-555555555555",
+      "resource_name": "notice \"v1\"",
+      "resource_type": "notice",
+      "resource_uuid": "r-1",
+      "service_name": "consent",
+      "source_ip": "10.0.0.1",
+      "vrm_vendor_id": "unknown",
+      "workspace_uuid": "ws-1"
+    },
+    "key": "golden-signing-key",
+    "name": "negative_created",
+    "want": {
+      "error": "invalid_data"
+    }
+  },
+  {
+    "event": {
+      "action": "consent.granted",
+      "actor_name": "Asha",
+      "actor_uuid": "a-1",
       "created": 1795219200123456789,
       "crud": "create",
       "description": "consent granted",

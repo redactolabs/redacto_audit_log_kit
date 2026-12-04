@@ -380,6 +380,296 @@
   },
   {
     "escaped_before": null,
+    "name": "a_tie_at_the_page_end_carries_the_returned_ids",
+    "query": {
+      "limit": 2,
+      "organization_uuid": "11111111-2222-3333-4444-555555555555",
+      "service_name": "consent"
+    },
+    "response": {
+      "data": {
+        "result": [
+          {
+            "stream": {
+              "event_signature": "s1"
+            },
+            "values": [
+              [
+                "1795219200123456809",
+                "newer"
+              ]
+            ]
+          },
+          {
+            "stream": {
+              "event_signature": "aaa"
+            },
+            "values": [
+              [
+                "1795219200123456789",
+                "a"
+              ]
+            ]
+          },
+          {
+            "stream": {
+              "event_signature": "ccc"
+            },
+            "values": [
+              [
+                "1795219200123456789",
+                "c"
+              ]
+            ]
+          },
+          {
+            "stream": {
+              "event_signature": "bbb"
+            },
+            "values": [
+              [
+                "1795219200123456789",
+                "b"
+              ]
+            ]
+          }
+        ],
+        "resultType": "streams"
+      },
+      "status": "success"
+    },
+    "store": "audit_server",
+    "want": {
+      "page": {
+        "events": [
+          {
+            "attributes": {},
+            "message": "newer",
+            "metadata": {
+              "event_signature": "s1"
+            },
+            "timestamp": 1795219200123456809
+          },
+          {
+            "attributes": {},
+            "message": "c",
+            "metadata": {
+              "event_signature": "ccc"
+            },
+            "timestamp": 1795219200123456789
+          }
+        ],
+        "next_page_token": "1795219200123456789:64daa44ad493ff28"
+      },
+      "sent": {
+        "end": null,
+        "limit": 3
+      }
+    }
+  },
+  {
+    "escaped_before": null,
+    "name": "a_tie_token_asks_for_its_timestamp_again_and_skips_what_it_returned",
+    "query": {
+      "limit": 2,
+      "organization_uuid": "11111111-2222-3333-4444-555555555555",
+      "page_token": "1795219200123456789:64daa44ad493ff28",
+      "service_name": "consent"
+    },
+    "response": {
+      "data": {
+        "result": [
+          {
+            "stream": {
+              "event_signature": "aaa"
+            },
+            "values": [
+              [
+                "1795219200123456789",
+                "a"
+              ]
+            ]
+          },
+          {
+            "stream": {
+              "event_signature": "ccc"
+            },
+            "values": [
+              [
+                "1795219200123456789",
+                "c"
+              ]
+            ]
+          },
+          {
+            "stream": {
+              "event_signature": "bbb"
+            },
+            "values": [
+              [
+                "1795219200123456789",
+                "b"
+              ]
+            ]
+          },
+          {
+            "stream": {
+              "event_signature": "s0"
+            },
+            "values": [
+              [
+                "1795219200123456779",
+                "older"
+              ]
+            ]
+          }
+        ],
+        "resultType": "streams"
+      },
+      "status": "success"
+    },
+    "store": "audit_server",
+    "want": {
+      "page": {
+        "events": [
+          {
+            "attributes": {},
+            "message": "b",
+            "metadata": {
+              "event_signature": "bbb"
+            },
+            "timestamp": 1795219200123456789
+          },
+          {
+            "attributes": {},
+            "message": "a",
+            "metadata": {
+              "event_signature": "aaa"
+            },
+            "timestamp": 1795219200123456789
+          }
+        ],
+        "next_page_token": "1795219200123456789"
+      },
+      "sent": {
+        "end": 1795219200123456790,
+        "limit": 4
+      }
+    }
+  },
+  {
+    "escaped_before": null,
+    "name": "a_tie_longer_than_a_page_keeps_every_returned_id",
+    "query": {
+      "limit": 1,
+      "organization_uuid": "11111111-2222-3333-4444-555555555555",
+      "page_token": "1795219200123456789:64daa44ad493ff28",
+      "service_name": "consent"
+    },
+    "response": {
+      "data": {
+        "result": [
+          {
+            "stream": {
+              "event_signature": "aaa"
+            },
+            "values": [
+              [
+                "1795219200123456789",
+                "a"
+              ]
+            ]
+          },
+          {
+            "stream": {
+              "event_signature": "ccc"
+            },
+            "values": [
+              [
+                "1795219200123456789",
+                "c"
+              ]
+            ]
+          },
+          {
+            "stream": {
+              "event_signature": "bbb"
+            },
+            "values": [
+              [
+                "1795219200123456789",
+                "b"
+              ]
+            ]
+          }
+        ],
+        "resultType": "streams"
+      },
+      "status": "success"
+    },
+    "store": "loki",
+    "want": {
+      "page": {
+        "events": [
+          {
+            "attributes": {},
+            "message": "b",
+            "metadata": {
+              "event_signature": "bbb"
+            },
+            "timestamp": 1795219200123456789
+          }
+        ],
+        "next_page_token": "1795219200123456789:3e744b9dc39389ba,64daa44ad493ff28"
+      },
+      "sent": {
+        "end": 1795219200123456790,
+        "limit": 3
+      }
+    }
+  },
+  {
+    "escaped_before": null,
+    "name": "malformed_tie_token",
+    "query": {
+      "organization_uuid": "11111111-2222-3333-4444-555555555555",
+      "page_token": "1795219200123456789:xyz",
+      "service_name": "consent"
+    },
+    "response": {
+      "data": {
+        "result": [],
+        "resultType": "streams"
+      },
+      "status": "success"
+    },
+    "store": "loki",
+    "want": {
+      "error": "invalid_data"
+    }
+  },
+  {
+    "escaped_before": null,
+    "name": "forward_direction",
+    "query": {
+      "direction": "forward",
+      "organization_uuid": "11111111-2222-3333-4444-555555555555",
+      "service_name": "consent"
+    },
+    "response": {
+      "data": {
+        "result": [],
+        "resultType": "streams"
+      },
+      "status": "success"
+    },
+    "store": "loki",
+    "want": {
+      "error": "invalid_data"
+    }
+  },
+  {
+    "escaped_before": null,
     "name": "loki_unescapes_except_labels",
     "query": {
       "organization_uuid": "11111111-2222-3333-4444-555555555555",

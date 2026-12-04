@@ -1,6 +1,9 @@
 import datetime
+import hashlib
 import os
+import re
 from abc import ABC, abstractmethod
+from typing import Optional
 
 import requests
 
@@ -27,6 +30,49 @@ from redacto_audit_log_kit.schema import (
     AuditRecord,
     SearchQuery,
 )
+
+TIE_ID_LENGTH = 16
+TIE_ID_PATTERN = re.compile(rf"[0-9a-f]{{{TIE_ID_LENGTH}}}")
+
+
+def _tie_key(record: AuditRecord) -> str:
+    return record.metadata.get("event_signature", record.message)
+
+
+def _tie_id(record: AuditRecord) -> str:
+    return hashlib.sha256(_tie_key(record=record).encode()).hexdigest()[:TIE_ID_LENGTH]
+
+
+def _parse_page_token(page_token: str) -> tuple[int, frozenset]:
+    """
+    A token is the timestamp the next page ends before or, when a page stopped
+    inside a run of events sharing one timestamp, that timestamp and the tie IDs
+    of the events at it already returned, so the next page asks for that timestamp
+    again and skips only those.
+    """
+    timestamp, tied, tie_ids = page_token.partition(":")
+    seen = frozenset(tie_ids.split(",")) if tied else frozenset()
+    try:
+        end = int(timestamp)
+    except ValueError:
+        raise AuditKitInvalidDataError("page_token was not issued by get_page")
+    if not all(TIE_ID_PATTERN.fullmatch(tie_id) for tie_id in seen):
+        raise AuditKitInvalidDataError("page_token was not issued by get_page")
+    return end, seen
+
+
+def _next_page_token(
+    records: list, limit: int, token_timestamp: Optional[int], seen: frozenset
+) -> Optional[str]:
+    if len(records) <= limit:
+        return None
+    last = records[limit - 1].timestamp
+    if records[limit].timestamp != last:
+        return str(last)
+    tie_ids = {_tie_id(record=record) for record in records[:limit] if record.timestamp == last}
+    if last == token_timestamp:
+        tie_ids |= seen
+    return f"{last}:{','.join(sorted(tie_ids))}"
 
 
 class AuditAdapter(ABC):
@@ -66,7 +112,7 @@ class LokiProtocolAdapter(AuditAdapter):
     name = None
     base_url_env = None
     store = None
-    permanent_statuses = frozenset({400, 401, 403, 413, 415})
+    retryable_client_errors = frozenset()
     error_hints = {}
 
     label_fields = LABEL_FIELDS
@@ -98,7 +144,7 @@ class LokiProtocolAdapter(AuditAdapter):
         raise AuditKitExternalServiceError(
             response.status_code,
             message,
-            permanent=response.status_code in self.permanent_statuses,
+            permanent=self._is_permanent(status_code=response.status_code),
         )
 
     def define_event(self, audit_log_entry: AuditEvent):
@@ -265,15 +311,41 @@ class LokiProtocolAdapter(AuditAdapter):
         Returns up to search_query.limit events, newest first. Pass next_page_token
         back as page_token for the next page; it is opaque, never parse it.
         """
+        if search_query.direction not in (None, "backward"):
+            raise AuditKitInvalidDataError("get_page reads newest first; leave direction unset")
         limit = search_query.limit or DEFAULT_LIMIT
+        token_timestamp, seen = None, frozenset()
         update = {"limit": limit + 1}
         if search_query.page_token is not None:
-            try:
-                update["end"] = int(search_query.page_token)
-            except ValueError:
-                raise AuditKitInvalidDataError("page_token was not issued by get_page")
+            token_timestamp, seen = _parse_page_token(page_token=search_query.page_token)
+            update["limit"] += len(seen)
+            update["end"] = token_timestamp + 1 if seen else token_timestamp
         response = self.get_events(search_query.model_copy(update=update))
 
+        records = [
+            record
+            for record in self._records(response=response)
+            if not (record.timestamp == token_timestamp and _tie_id(record=record) in seen)
+        ]
+        records.sort(key=lambda record: (record.timestamp, _tie_key(record=record)), reverse=True)
+        return AuditPage(
+            events=records[:limit],
+            next_page_token=_next_page_token(
+                records=records, limit=limit, token_timestamp=token_timestamp, seen=seen
+            ),
+        )
+
+    def _is_permanent(self, status_code: int) -> bool:
+        """
+        A 5xx or 429 is the store's trouble and passes; any other rejection is the
+        event's or the deploy's and retrying cannot help, unless the store lists it
+        in retryable_client_errors.
+        """
+        if status_code >= 500 or status_code == 429:
+            return False
+        return status_code not in self.retryable_client_errors
+
+    def _records(self, response: dict) -> list:
         records = []
         label_keys = self.label_fields | self.optional_label_fields
         for stream in response.get("data", {}).get("result", []):
@@ -296,10 +368,4 @@ class LokiProtocolAdapter(AuditAdapter):
                         },
                     )
                 )
-        records.sort(
-            key=lambda r: (r.timestamp, r.metadata.get("event_signature", r.message)),
-            reverse=True,
-        )
-
-        next_page_token = str(records[limit - 1].timestamp) if len(records) > limit else None
-        return AuditPage(events=records[:limit], next_page_token=next_page_token)
+        return records
