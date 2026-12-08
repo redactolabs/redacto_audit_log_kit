@@ -243,9 +243,9 @@ client = AuditClient()
 | `dual` | `GrafanaLokiAdapter`, then `AuditServerAdapter` |
 | `audit_server` | `AuditServerAdapter` |
 
-An unknown value, or `dual`/`audit_server` without `AUDIT_SERVER_BASE_URL` or without credentials in it, raises `AuditKitConfigurationError` when the client is built, so a bad deploy fails at startup. A trailing `/` on either base URL is ignored.
+An unknown value, or `dual`/`audit_server` without `AUDIT_SERVER_BASE_URL` or without credentials in it, raises `AuditKitConfigurationError` when the client is built, so a bad deploy fails at startup. A trailing `/` on either base URL is ignored. `AUDIT_SERVER_BASE_URL` set with `loki` logs the warning `audit_server_base_url_ignored` instead of failing, so rolling back to `loki` stays one env change.
 
-A rejected request raises `AuditKitExternalServiceError` with `permanent=True` when retrying cannot help (400, 401, 403, 413, 415), and `permanent=False` otherwise (for example 503). A 403 from audit-server means the client's `AUDIT_CLIENTS` entry lacks that `service_name`.
+A rejected request raises `AuditKitExternalServiceError` with `permanent=False` for a 5xx or 429, which a retry can get past, and `permanent=True` for any other status, because the event or the deploy has to change first. audit-server's 401 and 403 are the exception and stay `permanent=False`: rejected credentials are fixed by a deploy, after which the retry succeeds. A 403 from audit-server means the client's `AUDIT_CLIENTS` entry lacks that `service_name`.
 
 With `dual`:
 
@@ -279,7 +279,7 @@ page.events           # AuditRecord(timestamp, message, metadata, attributes), n
 page.next_page_token  # pass back as SearchQuery(page_token=...); None on the last page
 ```
 
-The token is opaque: pass it back, never parse it. Loki metadata is un-escaped for events from before `LOKI_METADATA_ESCAPED_BEFORE_NS` (all of them when unset), as the services did; audit-server metadata is returned as stored. `get_events` still returns the store's raw JSON.
+The token is opaque: pass it back, never parse it. Events that share a timestamp are never lost at a page boundary. `get_page` reads newest first, so it rejects `direction="forward"`. Loki metadata is un-escaped for events from before `LOKI_METADATA_ESCAPED_BEFORE_NS` (all of them when unset), as the services did; audit-server metadata is returned as stored. `get_events` still returns the store's raw JSON.
 
 ## 🏷️ Releasing
 

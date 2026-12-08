@@ -1,0 +1,118 @@
+[
+  {
+    "event": {
+      "body": "consent granted",
+      "labels": {
+        "organization_uuid": "11111111-2222-3333-4444-555555555555",
+        "service_name": "consent"
+      },
+      "structured_metadata": {
+        "action": "consent.granted",
+        "crud": "create"
+      },
+      "timestamp": 1795219200123456789
+    },
+    "key": "golden-signing-key",
+    "name": "ascii",
+    "want": {
+      "canonical": "{\"body\":\"consent granted\",\"labels\":{\"organization_uuid\":\"11111111-2222-3333-4444-555555555555\",\"service_name\":\"consent\"},\"structured_metadata\":{\"action\":\"consent.granted\",\"crud\":\"create\"},\"timestamp\":1795219200123456789}",
+      "signature": "d76759b1249420edcba8b90e49ff981e2c094872830a553ebcbe723b6d164883"
+    }
+  },
+  {
+    "event": {
+      "body": "Data Principal granted consent for notice 'गोपनीयता <v1> & co'",
+      "labels": {
+        "organization_uuid": "org-123",
+        "service_name": "consent",
+        "workspace_uuid": "ws-456"
+      },
+      "structured_metadata": {
+        "actor_name": "ज़ैद",
+        "resource_name": "✅🙂 a b"
+      },
+      "timestamp": 1795219200123456789
+    },
+    "key": "golden-signing-key",
+    "name": "non_ascii_and_html",
+    "want": {
+      "canonical": "{\"body\":\"Data Principal granted consent for notice '\\u0917\\u094b\\u092a\\u0928\\u0940\\u092f\\u0924\\u093e <v1> & co'\",\"labels\":{\"organization_uuid\":\"org-123\",\"service_name\":\"consent\",\"workspace_uuid\":\"ws-456\"},\"structured_metadata\":{\"actor_name\":\"\\u091c\\u093c\\u0948\\u0926\",\"resource_name\":\"\\u2705\\ud83d\\ude42 a\\u2028b\"},\"timestamp\":1795219200123456789}",
+      "signature": "27c36899b0328168ad0212c0d971df7c1d8e1546ed941a1363bc315a57f6d8c2"
+    }
+  },
+  {
+    "event": {
+      "body": "quote \" backslash \\ tab \t newline \n cr \r bell \u0007 del ",
+      "labels": {
+        "organization_uuid": "o\\1",
+        "service_name": "consent"
+      },
+      "structured_metadata": {
+        "a_first": "1",
+        "resource_name": "C:\\path\\\"x\"",
+        "z_last": ""
+      },
+      "timestamp": 1795219200123456789
+    },
+    "key": "golden-signing-key",
+    "name": "escapes",
+    "want": {
+      "canonical": "{\"body\":\"quote \\\" backslash \\\\ tab \\t newline \\n cr \\r bell \\u0007 del \\u007f\",\"labels\":{\"organization_uuid\":\"o\\\\1\",\"service_name\":\"consent\"},\"structured_metadata\":{\"a_first\":\"1\",\"resource_name\":\"C:\\\\path\\\\\\\"x\\\"\",\"z_last\":\"\"},\"timestamp\":1795219200123456789}",
+      "signature": "caf9544c1f3dbc48853ec84b846a7b299cc391611fa8ad8556b708689d4a2f6e"
+    }
+  },
+  {
+    "event": {
+      "body": null,
+      "labels": {
+        "kb_id": null,
+        "organization_uuid": "11111111-2222-3333-4444-555555555555",
+        "service_name": "consent",
+        "workspace_uuid": null
+      },
+      "structured_metadata": {
+        "action": "x"
+      },
+      "timestamp": 1795219200123456789
+    },
+    "key": "golden-signing-key",
+    "name": "null_labels_and_body",
+    "want": {
+      "canonical": "{\"body\":null,\"labels\":{\"kb_id\":null,\"organization_uuid\":\"11111111-2222-3333-4444-555555555555\",\"service_name\":\"consent\",\"workspace_uuid\":null},\"structured_metadata\":{\"action\":\"x\"},\"timestamp\":1795219200123456789}",
+      "signature": "a07be437c433e18dfe463ebbd2c0bad20bae4b7df6c1f8240842d4b8de44551f"
+    }
+  },
+  {
+    "event": {
+      "body": "b",
+      "labels": {
+        "organization_uuid": "11111111-2222-3333-4444-555555555555"
+      },
+      "structured_metadata": {
+        "action": "x",
+        "event_signature": "deadbeef"
+      },
+      "timestamp": 1795219200123456789
+    },
+    "key": "golden-signing-key",
+    "name": "signature_key_is_excluded",
+    "want": {
+      "canonical": "{\"body\":\"b\",\"labels\":{\"organization_uuid\":\"11111111-2222-3333-4444-555555555555\"},\"structured_metadata\":{\"action\":\"x\"},\"timestamp\":1795219200123456789}",
+      "signature": "148832541acd08c6cb5a8d709228bedf66d60971245cd243f174aab736dd44e9"
+    }
+  },
+  {
+    "event": {
+      "body": "b",
+      "labels": {},
+      "structured_metadata": {},
+      "timestamp": 1795219200123456789
+    },
+    "key": "k",
+    "name": "short_key",
+    "want": {
+      "canonical": "{\"body\":\"b\",\"labels\":{},\"structured_metadata\":{},\"timestamp\":1795219200123456789}",
+      "signature": "df314a7adbfa70901ccd3f850d52a8734ad10720e5722dc48ebc237df7d0fce8"
+    }
+  }
+]

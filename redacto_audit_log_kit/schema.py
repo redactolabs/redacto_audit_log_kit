@@ -103,7 +103,7 @@ class AuditEvent(BaseModel):
     description: Optional[str] = None
     # Unix epoch ns, stamped when the event is built rather than at each send attempt, so a retried
     # push carries the same timestamp and signature and the audit backend stores it once.
-    created: Optional[int] = Field(default=None, validate_default=True)
+    created: Optional[int] = Field(default=None, validate_default=True, ge=MIN_TIMESTAMP_NS)
     # Optionally add more fields as needed
     log_category: Optional[LogCategory] = None
     event_id: Optional[str] = None

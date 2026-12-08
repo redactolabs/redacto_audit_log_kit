@@ -33,6 +33,8 @@ class AuditServerAdapter(LokiProtocolAdapter):
     name = AUDIT_LOG_BACKEND_AUDIT_SERVER
     base_url_env = AUDIT_SERVER_BASE_URL_ENV
     store = "audit-server"
+    # Rejected credentials are a deploy fix, not a bad event: retry until they are fixed.
+    retryable_client_errors = frozenset({401, 403})
     error_hints = {
         401: f"the credentials in {AUDIT_SERVER_BASE_URL_ENV} were rejected",
         403: "this client may not use this service_name; add it to its AUDIT_CLIENTS entry",

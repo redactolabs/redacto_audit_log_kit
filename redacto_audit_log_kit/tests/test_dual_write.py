@@ -84,6 +84,15 @@ class TestGrafanaLokiAdapter(AdapterTestCase):
 
         self.assertEqual([c.args[0] for c in post.call_args_list], [LOKI_PUSH])
 
+    def test_success_only_a_5xx_or_429_is_worth_retrying(self):
+        cases = [(400, True), (401, True), (403, True), (404, True), (429, False), (503, False)]
+        for status, permanent in cases:
+            with self.subTest(status=status):
+                self.patch("post", response(status, "nope"))
+                with self.assertRaises(AuditKitExternalServiceError) as caught:
+                    GrafanaLokiAdapter().report_event(defined_event())
+                self.assertIs(caught.exception.permanent, permanent)
+
 
 class TestAuditServerAdapter(AdapterTestCase):
     def test_pushes_to_audit_server(self):
@@ -135,7 +144,10 @@ class TestAuditServerAdapter(AdapterTestCase):
         self.assertEqual([c.args[0] for c in post.call_args_list], [AUDIT_SERVER_PUSH, LOKI_PUSH])
 
     def test_only_a_transient_failure_is_worth_retrying(self):
-        cases = [(400, True), (401, True), (403, True), (413, True), (415, True), (503, False)]
+        cases = [
+            (400, True), (401, False), (403, False), (404, True), (413, True),
+            (415, True), (422, True), (429, False), (503, False),
+        ]
         for status, permanent in cases:
             with self.subTest(status=status):
                 self.patch("post", response(status, "nope"))
@@ -188,6 +200,20 @@ class TestAdaptersFromEnv(AdapterTestCase):
                 self.backend(value)
                 with self.assertRaises(AuditKitConfigurationError):
                     adapters_from_env()
+
+    def test_success_an_audit_server_url_the_backend_does_not_write_is_warned_about(self):
+        self.backend("loki")
+
+        with self.assertLogs("redacto_audit_log_kit.factory", level="WARNING") as logs:
+            adapters_from_env()
+
+        self.assertIn("audit_server_base_url_ignored", logs.output[0])
+
+    def test_success_a_backend_that_writes_audit_server_does_not_warn(self):
+        self.backend("dual")
+
+        with self.assertNoLogs("redacto_audit_log_kit.factory", level="WARNING"):
+            adapters_from_env()
 
 
 class TestReaderFromEnv(AdapterTestCase):
@@ -293,7 +319,7 @@ class TestDualWriteClient(AdapterTestCase):
             AuditClient().log(an_event())
 
     def test_when_every_failure_is_permanent_a_permanent_one_is_raised(self):
-        self.patch("post", response(400, "entry too far behind"), response(403, "forbidden"))
+        self.patch("post", response(400, "entry too far behind"), response(422, "invalid event"))
 
         with self.assertRaises(AuditKitExternalServiceError) as caught:
             AuditClient().log(an_event())
