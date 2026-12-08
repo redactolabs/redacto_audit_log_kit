@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/redactolabs/redacto_audit_log_kit/compare/v0.3.0...v0.4.0) (2026-12-08)
+
+
+### Features
+
+* **auditkit:** add the Go audit log kit ([16d054e](https://github.com/redactolabs/redacto_audit_log_kit/commit/16d054ef3d2436cdbde8fff5795be5827e705cd0))
+
+
+### Bug Fixes
+
+* keep paging past timestamp ties and retry audit-server credential errors ([188626d](https://github.com/redactolabs/redacto_audit_log_kit/commit/188626d2077e512e6f0354d4f7103770b585643e))
+
 ## [0.3.0](https://github.com/redactolabs/redacto_audit_log_kit/compare/v0.2.0...v0.3.0) (2026-11-26)
 
 
